@@ -3,7 +3,7 @@ import { scaleForPage, zoomPercent } from "../lib/coords";
 import type { ZoomMode } from "../lib/types";
 import { useApp } from "../state/store";
 
-const MODE_LABELS: Record<ZoomMode, string> = {
+export const MODE_LABELS: Record<ZoomMode, string> = {
   auto: "Auto",
   "page-fit": "Fit page",
   "page-width": "Fit width",

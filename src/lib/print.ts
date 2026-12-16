@@ -1,16 +1,22 @@
 import { exportPdf } from "./annotations";
 import { loadPdf } from "./pdf";
 import { errorMessage } from "./tauri";
-import { useApp } from "../state/store";
+import { docFor, useApp } from "../state/store";
+
+let printing = false;
 
 /** Burns annotations in, rasterizes every page at 144 dpi and hands the images to the browser print dialog. */
 export async function printTab(tabId: string): Promise<void> {
   const store = useApp.getState();
   const tab = store.tabs.find((t) => t.id === tabId);
-  if (!tab) return;
+  if (!tab || printing) return;
+  printing = true;
+  store.toast("Preparing to print…", "info");
   try {
-    const bytes = await exportPdf(tab.bytes, tab.annotations);
-    const doc = await loadPdf(bytes);
+    // Without annotations the document is already open: skip the pdf-lib export and the second pdf.js parse.
+    const own = tab.annotations.length > 0;
+    const doc = own ? await loadPdf(await exportPdf(tab.bytes, tab.annotations)) : docFor(tabId);
+    if (!doc) return;
     let root = document.getElementById("print-root");
     if (!root) {
       root = document.createElement("div");
@@ -20,6 +26,7 @@ export async function printTab(tabId: string): Promise<void> {
     root.replaceChildren();
     const images: HTMLImageElement[] = [];
     const urls: string[] = [];
+    const encoding: Promise<void>[] = [];
     // 144 dpi for short documents; large ones drop to 108 dpi so the dialog is not held up for long.
     const scale = doc.numPages > 12 ? 1.5 : 2;
     for (let i = 1; i <= doc.numPages; i++) {
@@ -33,16 +40,31 @@ export async function printTab(tabId: string): Promise<void> {
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvasContext: ctx, viewport }).promise;
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
-      if (!blob) throw new Error("Could not encode the page image");
-      const url = URL.createObjectURL(blob);
-      urls.push(url);
+      page.cleanup();
+      // Encode while the next page renders; keep at most three canvases waiting so memory stays flat.
       const img = document.createElement("img");
-      img.src = url;
       root.appendChild(img);
       images.push(img);
+      encoding.push(
+        new Promise<void>((resolve, reject) =>
+          canvas.toBlob(
+            (blob) => {
+              canvas.width = canvas.height = 0;
+              if (!blob) return reject(new Error("Could not encode the page image"));
+              const url = URL.createObjectURL(blob);
+              urls.push(url);
+              img.src = url;
+              resolve();
+            },
+            "image/jpeg",
+            0.9,
+          ),
+        ),
+      );
+      if (encoding.length >= 3) await encoding[encoding.length - 3];
     }
-    await doc.destroy();
+    if (own) await doc.destroy();
+    await Promise.all(encoding);
     await Promise.all(images.map((img) => img.decode().catch(() => undefined)));
     const cleanup = () => {
       root?.replaceChildren();
@@ -55,5 +77,7 @@ export async function printTab(tabId: string): Promise<void> {
   } catch (e) {
     const message = errorMessage(e);
     store.toast(/encrypt/i.test(message) ? "This PDF is password-protected. Remove its password first, then print." : message, "error");
+  } finally {
+    printing = false;
   }
 }

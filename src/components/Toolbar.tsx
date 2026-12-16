@@ -11,7 +11,7 @@ import { zoomIn, zoomOut } from "../lib/zoom";
 import { Dialog, ErrorLine } from "./Dialog";
 import { Icon } from "./Icon";
 import { rememberHighlight } from "./PropertiesBar";
-import { cycleZoomMode } from "./StatusBar";
+import { MODE_LABELS, cycleZoomMode } from "./StatusBar";
 
 function addAtCenter(make: (size: PageSize, pageIndex: number) => Annotation): void {
   const store = useApp.getState();
@@ -382,11 +382,12 @@ export function Toolbar() {
       <Btn icon="zoom-out" title="Zoom out (Ctrl+−)" disabled={!tab} onClick={() => tabId && zoomOut(tabId)} />
       <button
         className="zoom-readout"
-        title="Click to switch zoom mode: auto, fit page, fit width, actual size, manual"
+        title={`Zoom mode: ${tab ? MODE_LABELS[tab.zoomMode] : "none"}. Click to switch: auto, fit page, fit width, actual size, manual`}
         disabled={!tab}
+        data-mode={tab?.zoomMode}
         onClick={() => tabId && cycleZoomMode(tabId)}
       >
-        {percent}%
+        {percent}%{tab && <span className="zoom-mode">{MODE_LABELS[tab.zoomMode]}</span>}
       </button>
       <Btn icon="zoom-in" title="Zoom in (Ctrl+=)" disabled={!tab} onClick={() => tabId && zoomIn(tabId)} />
 

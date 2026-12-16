@@ -60,6 +60,7 @@ interface SavedView {
   scrollY: number;
 }
 
+const RECENT_MAX = 8;
 const docs = new Map<string, PDFDocumentProxy>();
 const textJobs = new Map<string, Promise<PageText>>();
 let docViews: Record<string, SavedView> = {};
@@ -156,6 +157,7 @@ function mergeSettings(saved: Partial<Settings> | null): Settings {
     ...base,
     ...saved,
     highlightRecent: saved?.highlightRecent ?? base.highlightRecent,
+    recentFiles: saved?.recentFiles ?? base.recentFiles,
     inkColor: saved?.inkColor ?? base.inkColor,
     inkWidth: saved?.inkWidth ?? base.inkWidth,
     signatures: saved?.signatures ?? base.signatures,
@@ -286,6 +288,7 @@ export const useApp = create<AppState>((set, get) => ({
       tool: "select",
     };
     set((s) => ({ tabs: [...s.tabs, tab], activeTabId: id }));
+    if (path) get().updateSettings({ recentFiles: [{ path, name }, ...get().settings.recentFiles.filter((r) => r.path !== path)].slice(0, RECENT_MAX) });
     return { tabId: id };
   },
 
@@ -294,8 +297,16 @@ export const useApp = create<AppState>((set, get) => ({
       get().toast(DESKTOP_ONLY, "error");
       return null;
     }
+    let bytes: Uint8Array;
     try {
-      const bytes = await readBytes(path);
+      bytes = await readBytes(path);
+    } catch (e) {
+      // A moved or deleted file would otherwise stay in the recent list forever.
+      get().updateSettings({ recentFiles: get().settings.recentFiles.filter((r) => r.path !== path) });
+      get().toast(errorMessage(e), "error");
+      return null;
+    }
+    try {
       const name = baseName(path);
       const res = await get().openDocument({ name, path, bytes });
       if ("needsPassword" in res) {

@@ -25,6 +25,7 @@ interface Props {
   tool: ToolMode;
   hits: SearchHit[];
   isCurrent: boolean;
+  presenting?: boolean;
   registerFrame: (pageIndex: number, el: HTMLDivElement | null) => void;
 }
 
@@ -59,7 +60,7 @@ function resizeAnn<T extends Annotation>(ann: T, dx: number, dy: number, size: P
   return { ...ann, w, h };
 }
 
-function PageViewImpl({ tabId, pageIndex, size, scale, tool, hits, isCurrent, registerFrame }: Props) {
+function PageViewImpl({ tabId, pageIndex, size, scale, tool, hits, isCurrent, presenting = false, registerFrame }: Props) {
   const annotations = useApp((s) => s.tabs.find((t) => t.id === tabId)?.annotations) ?? EMPTY;
   const selectedId = useApp((s) => s.tabs.find((t) => t.id === tabId)?.selectedId ?? null);
   const frameRef = useRef<HTMLDivElement | null>(null);
@@ -76,9 +77,10 @@ function PageViewImpl({ tabId, pageIndex, size, scale, tool, hits, isCurrent, re
   const dims = rotatedDims(size, scale);
   const un = unrotatedDims(size, scale);
   // Whole CSS pixels: a fractional page box makes the compositor resample the page bitmap at fractional zooms.
-  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
   const cssW = Math.max(1, Math.round(un.w));
   const cssH = Math.max(1, Math.round(un.h));
+  // Bitmap memory grows with zoom squared: cap the backing store (about 64 MB, 32 MB while presenting) and let CSS stretch the rest.
+  const dpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt((presenting ? 8e6 : 16e6) / (cssW * cssH)));
   const pageAnns = annotations.filter((a) => a.page === pageIndex);
 
   useEffect(() => {
@@ -98,6 +100,17 @@ function PageViewImpl({ tabId, pageIndex, size, scale, tool, hits, isCurrent, re
     };
   }, [tabId, pageIndex]);
 
+  // pdf.js keeps each page's operator list and decoded images until told otherwise; this is what grows RAM while reading.
+  useEffect(() => () => void page?.cleanup(), [page]);
+
+  // Browsers keep a canvas's backing store until GC; zero it so scrolled-away pages give the memory back at once.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    return () => {
+      if (canvas) canvas.width = canvas.height = 0;
+    };
+  }, []);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     const textDiv = textRef.current;
@@ -105,32 +118,45 @@ function PageViewImpl({ tabId, pageIndex, size, scale, tool, hits, isCurrent, re
     let cancelled = false;
     let task: RenderTask | null = null;
     let textLayer: TextLayer | null = null;
-    const viewport = page.getViewport({ scale });
-    const hi = page.getViewport({ scale: scale * dpr });
-    canvas.width = Math.round(cssW * dpr);
-    canvas.height = Math.round(cssH * dpr);
+    let buffer: HTMLCanvasElement | null = null;
+    // Resize at once (the old bitmap is stretched) and only start the sharp render after scrolling or zooming settles.
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
     textDiv.replaceChildren();
     textDiv.style.setProperty("--scale-factor", String(scale));
-    task = page.render({ canvasContext: ctx, viewport: hi });
-    task.promise
-      .then(async () => {
-        if (cancelled) return;
-        setRendered(true);
-        const content = await page.getTextContent();
-        if (cancelled) return;
-        textDiv.replaceChildren();
-        textLayer = new TextLayer({ textContentSource: content, container: textDiv, viewport });
-        await textLayer.render();
-      })
-      .catch(() => undefined);
+    const timer = setTimeout(() => {
+      const viewport = page.getViewport({ scale });
+      const w = Math.round(cssW * dpr);
+      const h = Math.round(cssH * dpr);
+      // Draw off-screen and swap, so a heavy page never shows blank while it renders.
+      buffer = document.createElement("canvas");
+      buffer.width = w;
+      buffer.height = h;
+      const ctx = buffer.getContext("2d");
+      if (!ctx) return;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, w, h);
+      task = page.render({ canvasContext: ctx, viewport: page.getViewport({ scale: scale * dpr }) });
+      task.promise
+        .then(async () => {
+          if (cancelled || !buffer) return;
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext("2d")?.drawImage(buffer, 0, 0);
+          buffer.width = buffer.height = 0;
+          setRendered(true);
+          if (presenting) return; // slides are not selectable, so skip the text layer
+          const content = await page.getTextContent();
+          if (cancelled) return;
+          textLayer = new TextLayer({ textContentSource: content, container: textDiv, viewport });
+          await textLayer.render();
+        })
+        .catch(() => undefined);
+    }, 80);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
+      if (buffer) buffer.width = buffer.height = 0;
       try {
         task?.cancel();
       } catch {

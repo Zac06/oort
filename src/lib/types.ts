@@ -101,6 +101,11 @@ export interface SavedSignature {
   dataUrl: string;
 }
 
+export interface RecentFile {
+  path: string;
+  name: string;
+}
+
 export interface Settings {
   theme: ThemeMode;
   accent: string;
@@ -110,6 +115,7 @@ export interface Settings {
   updateMode: UpdateMode;
   highlightLast: string;
   highlightRecent: string[];
+  recentFiles: RecentFile[];
   inkColor: string;
   inkWidth: number;
   signatures: SavedSignature[];
@@ -165,6 +171,7 @@ export const DEFAULT_SETTINGS: Settings = {
   updateMode: "check",
   highlightLast: "#FFE066",
   highlightRecent: [],
+  recentFiles: [],
   inkColor: "#1B1F26",
   inkWidth: 2,
   signatures: [],

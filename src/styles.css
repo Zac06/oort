@@ -334,6 +334,21 @@ p {
   text-align: center;
   user-select: none;
 }
+.zoom-mode {
+  margin-left: 7px;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.zoom-readout[data-mode="auto"] .zoom-mode {
+  color: var(--accent);
+  font-weight: 600;
+}
+@media (max-width: 1180px) {
+  .zoom-mode {
+    display: none;
+  }
+}
 .swatch {
   width: 16px;
   height: 16px;
@@ -957,6 +972,60 @@ body.resizing-panel * {
   font-size: 11px;
   color: var(--text-3);
   margin-top: 4px;
+}
+.recent {
+  width: min(560px, 100%);
+  margin-top: 22px;
+  text-align: left;
+}
+.recent-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 10px 6px;
+  border-bottom: 1px solid var(--line);
+}
+.recent-head h2 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.recent ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+.recent-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+  text-align: left;
+}
+.recent-item:hover {
+  background: var(--accent-soft);
+}
+.recent-name {
+  flex: none;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  color: var(--text);
+}
+.recent-dir {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
 }
 .drop-overlay {
   position: absolute;

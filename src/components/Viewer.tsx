@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clampZoom, rotatedDims, scaleForPage, wheelZoomFactor } from "../lib/coords";
+import { scanPages } from "../lib/scan";
+import { dirName } from "../lib/tauri";
 import type { Annotation, PageSize } from "../lib/types";
 import { zoomRatio, zoomTo } from "../lib/zoom";
 import { savedScrollFor, useApp, type TabState } from "../state/store";
@@ -7,6 +9,32 @@ import { Icon } from "./Icon";
 import { PageView } from "./PageView";
 import { PropertiesBar } from "./PropertiesBar";
 import { SearchBar } from "./SearchBar";
+
+function RecentFiles() {
+  const recent = useApp((s) => s.settings.recentFiles);
+  if (recent.length === 0) return null;
+  return (
+    <section className="recent" aria-label="Recently opened documents">
+      <div className="recent-head">
+        <h2>Recently opened</h2>
+        <button className="btn small" onClick={() => useApp.getState().updateSettings({ recentFiles: [] })}>
+          Clear list
+        </button>
+      </div>
+      <ul>
+        {recent.map((file) => (
+          <li key={file.path}>
+            <button className="recent-item" title={file.path} onClick={() => void useApp.getState().openFromPath(file.path)}>
+              <Icon name="file" size={16} />
+              <span className="recent-name">{file.name}</span>
+              <span className="recent-dir">{dirName(file.path)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 function EmptyState() {
   const open = async () => {
@@ -27,9 +55,19 @@ function EmptyState() {
         </button>
       </div>
       <p className="drop-hint">or drop a PDF anywhere in this window</p>
+      <RecentFiles />
     </div>
   );
 }
+
+// Frames for pages that are not mounted. Memoised: an inline ref callback per frame would re-run for every page on each store update.
+const Placeholder = memo(function Placeholder({ index, w, h, register }: { index: number; w: number; h: number; register: (i: number, el: HTMLDivElement | null) => void }) {
+  return (
+    <div ref={(el) => register(index, el)} className="page-frame" data-page={index} style={{ width: w, height: h, background: "var(--paper)" }}>
+      <div className="page-number-tag">{index + 1}</div>
+    </div>
+  );
+});
 
 // Use the in-flow page column for the scroll range; stale absolutely-positioned page canvases can briefly inflate scrollHeight after a tab switch.
 function scrollRange(el: HTMLDivElement): { w: number; wMax: number; h: number; hMax: number } {
@@ -80,31 +118,22 @@ export function Viewer() {
     const state = useApp.getState();
     const current = state.tabs.find((t) => t.id === state.activeTabId);
     if (!el || !current) return;
-    const view = el.getBoundingClientRect();
-    const mid = view.top + view.height * (presenting ? 0.5 : 0.42);
-    let best = current.currentPage;
-    let bestScore = Infinity;
-    let first = current.pageCount;
-    let last = 0;
-    for (let i = 0; i < current.pageCount; i++) {
-      const frame = frames.current[i];
-      if (!frame) continue;
-      const r = frame.getBoundingClientRect();
-      if (r.bottom > view.top - 900 && r.top < view.bottom + 900) {
-        first = Math.min(first, i);
-        last = Math.max(last, i);
-      }
-      const inside = mid >= r.top && mid <= r.bottom;
-      const score = inside ? 0 : Math.min(Math.abs(r.top - mid), Math.abs(r.bottom - mid));
-      if (score < bestScore) {
-        bestScore = score;
-        best = i;
-      }
-    }
-    if (first <= last) {
-      setRange((prev) => (prev[0] === first && prev[1] === last ? prev : [first, last]));
-    }
-    if (best !== current.currentPage) state.patchTab(current.id, { currentPage: best });
+    // Frames are positioned relative to the scroller, so offsetTop is stable while scrolling and avoids a rect read per page.
+    const mid = el.scrollTop + el.clientHeight * (presenting ? 0.5 : 0.42);
+    const hit = scanPages(
+      current.pageCount,
+      (i) => {
+        const f = frames.current[i];
+        return f ? [f.offsetTop, f.offsetTop + f.offsetHeight] : undefined;
+      },
+      el.scrollTop,
+      el.scrollTop + el.clientHeight,
+      mid,
+      900,
+    );
+    if (!hit) return;
+    setRange((prev) => (prev[0] === hit.first && prev[1] === hit.last ? prev : [hit.first, hit.last]));
+    if (hit.best !== current.currentPage) state.patchTab(current.id, { currentPage: hit.best });
   }, [presenting]);
 
   const saveView = useCallback(() => {
@@ -310,6 +339,7 @@ export function Viewer() {
           tool={tool}
           hits={EMPTY_HITS}
           isCurrent
+          presenting
           registerFrame={ignoreFrame}
         />
       </div>
@@ -323,25 +353,15 @@ export function Viewer() {
       <div className={`viewer${presenting ? " presenting" : ""}`} ref={scrollRef} onScroll={onScroll} tabIndex={0} aria-label={`${tab.name} pages`}>
         <div className="viewer-inner">
           {tab.pageSizes.map((size, index) => {
-            const visible = index >= range[0] - 1 && index <= range[1] + 1;
+            const visible = index >= range[0] && index <= range[1];
             if (!visible) {
               const dims = rotatedDims(size, scaleForPage(size, tab.zoomMode, tab.manualZoom, viewerSize));
-              return (
-                <div
-                  key={index}
-                  ref={(el) => registerFrame(index, el)}
-                  className="page-frame"
-                  data-page={index}
-                  style={{ width: dims.w, height: dims.h, background: "var(--paper)" }}
-                >
-                  <div className="page-number-tag">{index + 1}</div>
-                </div>
-              );
+              return <Placeholder key={index} index={index} w={dims.w} h={dims.h} register={registerFrame} />;
             }
             const scale = scaleForPage(size, tab.zoomMode, tab.manualZoom, viewerSize);
             return (
               <PageView
-                key={index}
+                key={`${tab.id}-${index}`}
                 tabId={tab.id}
                 pageIndex={index}
                 size={size}

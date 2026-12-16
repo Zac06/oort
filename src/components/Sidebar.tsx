@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { Bookmark } from "../lib/types";
 import { docFor, useApp } from "../state/store";
 import { Icon } from "./Icon";
 
-function Thumb({ tabId, pageIndex, size }: { tabId: string; pageIndex: number; size: { w: number; h: number } }) {
+const Thumb = memo(function Thumb({ tabId, pageIndex, size }: { tabId: string; pageIndex: number; size: { w: number; h: number } }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const holderRef = useRef<HTMLDivElement>(null);
 
@@ -32,6 +32,7 @@ function Thumb({ tabId, pageIndex, size }: { tabId: string; pageIndex: number; s
         ctx.fillStyle = "#fff";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await page.render({ canvasContext: ctx, viewport }).promise;
+        page.cleanup(); // a thumbnail is drawn once; do not let pdf.js keep the page's data
       } catch {
         // thumbnail rendering is best-effort
       }
@@ -57,7 +58,7 @@ function Thumb({ tabId, pageIndex, size }: { tabId: string; pageIndex: number; s
       <canvas ref={canvasRef} style={{ width: "100%", height: "100%" }} />
     </div>
   );
-}
+});
 
 function countBookmarks(items: Bookmark[]): number {
   return items.reduce((total, item) => total + 1 + countBookmarks(item.children), 0);
