@@ -63,6 +63,12 @@ export interface PageSize {
   rot: number; // 0 | 90 | 180 | 270
 }
 
+export interface Bookmark {
+  title: string;
+  page: number | null; // 0-based destination page
+  children: Bookmark[];
+}
+
 export interface TextItemRect {
   str: string;
   x: number;
@@ -97,6 +103,8 @@ export interface Settings {
   theme: ThemeMode;
   accent: string;
   defaultZoom: ZoomMode;
+  leftPanelWidth: number;
+  rightPanelWidth: number;
   updateMode: UpdateMode;
   highlightLast: string;
   highlightRecent: string[];
@@ -123,6 +131,11 @@ export interface Conversation {
   messages: ChatMessage[];
 }
 
+export const PANEL_LIMITS = {
+  left: { min: 180, max: 520 },
+  right: { min: 260, max: 900 },
+} as const;
+
 export const HIGHLIGHT_PALETTE = [
   { name: "Sun", value: "#FFE066" },
   { name: "Lime", value: "#B8F27C" },
@@ -145,6 +158,8 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: "system",
   accent: "#2F5BE0",
   defaultZoom: "auto",
+  leftPanelWidth: 212,
+  rightPanelWidth: 380,
   updateMode: "check",
   highlightLast: "#FFE066",
   highlightRecent: [],

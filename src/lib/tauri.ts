@@ -5,6 +5,16 @@ export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
 
 export const DESKTOP_ONLY = "This action is available in the desktop app.";
 
+/** PDF paths passed on the command line when the desktop app was launched. */
+export async function startupFiles(): Promise<string[]> {
+  if (!isTauri) return [];
+  try {
+    return await invoke<string[]>("startup_files");
+  } catch {
+    return [];
+  }
+}
+
 export async function storeLoad<T>(key: string, fallback: T): Promise<T> {
   try {
     if (isTauri) {

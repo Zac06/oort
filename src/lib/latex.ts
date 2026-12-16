@@ -8,7 +8,8 @@ import { AllPackages } from "mathjax-full/js/input/tex/AllPackages.js";
 const adaptor = liteAdaptor();
 RegisterHTMLHandler(adaptor);
 const tex = new TeX({
-  packages: AllPackages,
+  // The html package lets formulas inject links and styles; chat formulas are rendered as live SVG.
+  packages: AllPackages.filter((p) => p !== "html"),
   // MathJax normally draws TeX errors in red inside the formula; surface them as exceptions instead.
   formatError: (_jax: unknown, err: Error) => {
     throw err;

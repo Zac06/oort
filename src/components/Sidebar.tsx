@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { Bookmark } from "../lib/types";
 import { docFor, useApp } from "../state/store";
 import { Icon } from "./Icon";
 
@@ -58,28 +59,69 @@ function Thumb({ tabId, pageIndex, size }: { tabId: string; pageIndex: number; s
   );
 }
 
+function countBookmarks(items: Bookmark[]): number {
+  return items.reduce((total, item) => total + 1 + countBookmarks(item.children), 0);
+}
+
+function BookmarkTree({ items, tabId, depth = 0 }: { items: Bookmark[]; tabId: string; depth?: number }) {
+  return (
+    <ul className="bookmark-list" style={depth > 0 ? { paddingLeft: depth * 14 } : undefined}>
+      {items.map((item, index) => (
+        <li key={`${depth}-${index}-${item.title}`}>
+          {item.page !== null ? (
+            <button
+              className="bookmark-item"
+              title={`Go to page ${item.page + 1}`}
+              onClick={() => useApp.getState().goToPage(tabId, item.page as number)}
+            >
+              <Icon name="bookmark" size={13} />
+              <span className="bookmark-title">{item.title}</span>
+              <span className="bookmark-page">{item.page + 1}</span>
+            </button>
+          ) : (
+            <span className="bookmark-item static">
+              <Icon name="bookmark" size={13} />
+              <span className="bookmark-title">{item.title}</span>
+            </span>
+          )}
+          {item.children.length > 0 && <BookmarkTree items={item.children} tabId={tabId} depth={depth + 1} />}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function Sidebar() {
   const tab = useApp((s) => s.tabs.find((t) => t.id === s.activeTabId) ?? null);
+  const width = useApp((s) => s.settings.leftPanelWidth);
+  const [view, setView] = useState<"pages" | "bookmarks">("pages");
   const thumbsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = thumbsRef.current?.querySelector(".thumb.active");
     el?.scrollIntoView({ block: "nearest" });
-  }, [tab?.currentPage, tab?.id]);
+  }, [tab?.currentPage, tab?.id, view]);
 
   return (
-    <aside className="left-panel" aria-label="Pages">
+    <aside className="left-panel" style={{ width }} aria-label="Pages">
       <div className="panel-head">
-        <span className="panel-title">Pages</span>
-        {tab && <span className="chip">{tab.pageCount}</span>}
+        <div className="panel-tabs" role="group" aria-label="Pages panel view">
+          <button className="panel-tab" aria-pressed={view === "pages"} onClick={() => setView("pages")}>
+            Pages
+          </button>
+          <button className="panel-tab" aria-pressed={view === "bookmarks"} onClick={() => setView("bookmarks")}>
+            Bookmarks
+          </button>
+        </div>
+        {tab && <span className="chip">{view === "pages" ? tab.pageCount : countBookmarks(tab.bookmarks)}</span>}
         <button className="icon-btn" aria-label="Hide pages panel" title="Hide pages panel" onClick={() => useApp.getState().setUi({ leftOpen: false })}>
           <Icon name="chevron-left" size={16} />
         </button>
       </div>
       <div className="panel-scroll">
         {!tab ? (
-          <p className="empty-panel">Open a PDF to see its pages here. Each entry shows the page label or the section title from the document outline.</p>
-        ) : (
+          <p className="empty-panel">Open a PDF to see its pages and bookmarks here.</p>
+        ) : view === "pages" ? (
           <div className="thumbs" ref={thumbsRef}>
             {tab.pageSizes.map((size, index) => {
               const caption = tab.captions[index + 1];
@@ -101,6 +143,12 @@ export function Sidebar() {
               );
             })}
           </div>
+        ) : tab.bookmarks.length === 0 ? (
+          <p className="empty-panel">This PDF has no bookmarks. Add a table of contents in your PDF editor and it will show up here.</p>
+        ) : (
+          <nav className="bookmarks" aria-label="Document bookmarks">
+            <BookmarkTree items={tab.bookmarks} tabId={tab.id} />
+          </nav>
         )}
       </div>
     </aside>

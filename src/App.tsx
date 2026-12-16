@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ChatPanel } from "./components/ChatPanel";
 import { PasswordPrompt } from "./components/PasswordPrompt";
 import { SettingsDialog } from "./components/SettingsDialog";
@@ -13,14 +13,91 @@ import { Viewer } from "./components/Viewer";
 import { loadDemoIfRequested } from "./demo";
 import { enterPresentation, exitPresentation } from "./lib/present";
 import { printTab } from "./lib/print";
-import { isTauri } from "./lib/tauri";
+import { isTauri, startupFiles } from "./lib/tauri";
+import { PANEL_LIMITS } from "./lib/types";
 import { zoomIn, zoomOut, zoomReset } from "./lib/zoom";
 import { activeTab, openBrowserFile, openWithDialog, useApp } from "./state/store";
+
+let startupHandled = false;
 
 function isTypingTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el) return false;
   return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable;
+}
+
+function PanelResizer({
+  side,
+  width,
+  workspaceRef,
+}: {
+  side: "left" | "right";
+  width: number;
+  workspaceRef: { current: HTMLDivElement | null };
+}) {
+  const limits = PANEL_LIMITS[side];
+  const label = side === "left" ? "Resize pages panel" : "Resize right panel";
+
+  const clampWidth = (raw: number, workspaceWidth: number) => {
+    const maxByWorkspace = side === "left" ? workspaceWidth * 0.45 : workspaceWidth * 0.62;
+    const max = Math.min(limits.max, Math.max(limits.min, maxByWorkspace));
+    return Math.round(Math.min(Math.max(raw, limits.min), max));
+  };
+  const setWidth = (next: number) => {
+    useApp.getState().updateSettings(side === "left" ? { leftPanelWidth: next } : { rightPanelWidth: next });
+  };
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const ws = workspaceRef.current;
+    if (!ws) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    const rect = ws.getBoundingClientRect();
+    const onMove = (ev: PointerEvent) => {
+      const raw = side === "left" ? ev.clientX - rect.left : rect.right - ev.clientX;
+      setWidth(clampWidth(raw, rect.width));
+    };
+    const stop = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      document.body.classList.remove("resizing-panel");
+      handle.classList.remove("dragging");
+    };
+    handle.classList.add("dragging");
+    document.body.classList.add("resizing-panel");
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  };
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const ws = workspaceRef.current;
+    if (!ws) return;
+    const step = e.shiftKey ? 40 : 16;
+    let delta = 0;
+    if (e.key === "ArrowLeft") delta = side === "left" ? -step : step;
+    else if (e.key === "ArrowRight") delta = side === "left" ? step : -step;
+    else return;
+    e.preventDefault();
+    setWidth(clampWidth(width + delta, ws.getBoundingClientRect().width));
+  };
+
+  return (
+    <div
+      className="panel-resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={label}
+      aria-valuemin={limits.min}
+      aria-valuemax={limits.max}
+      aria-valuenow={Math.round(width)}
+      tabIndex={0}
+      onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
+    />
+  );
 }
 
 export default function App() {
@@ -30,6 +107,9 @@ export default function App() {
   const leftOpen = useApp((s) => s.ui.leftOpen);
   const rightPanel = useApp((s) => s.ui.rightPanel);
   const presentation = useApp((s) => s.ui.presentation);
+  const leftWidth = useApp((s) => s.settings.leftPanelWidth);
+  const rightWidth = useApp((s) => s.settings.rightPanelWidth);
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const [dragOver, setDragOver] = useState(false);
   const [hintVisible, setHintVisible] = useState(false);
 
@@ -38,7 +118,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (ready) void loadDemoIfRequested();
+    if (!ready || startupHandled) return;
+    startupHandled = true;
+    void (async () => {
+      for (const path of await startupFiles()) await useApp.getState().openFromPath(path);
+      await loadDemoIfRequested();
+    })();
   }, [ready]);
 
   // Theme and accent are applied as CSS custom properties on the root element.
@@ -278,13 +363,21 @@ export default function App() {
     <div className={`app${presentation ? " presenting" : ""}`}>
       <TabBar />
       <Toolbar />
-      <div className="workspace">
-        {leftOpen && !presentation && <Sidebar />}
+      <div className="workspace" ref={workspaceRef}>
+        {leftOpen && !presentation && (
+          <>
+            <Sidebar />
+            <PanelResizer side="left" width={leftWidth} workspaceRef={workspaceRef} />
+          </>
+        )}
         <Viewer />
         {rightPanel !== "none" && !presentation && (
-          <aside className="right-panel" aria-label={rightPanel === "tools" ? "Tools" : "Assistant"}>
-            {rightPanel === "tools" ? <ToolsPanel /> : <ChatPanel />}
-          </aside>
+          <>
+            <PanelResizer side="right" width={rightWidth} workspaceRef={workspaceRef} />
+            <aside className="right-panel" style={{ width: rightWidth }} aria-label={rightPanel === "tools" ? "Tools" : "Assistant"}>
+              {rightPanel === "tools" ? <ToolsPanel /> : <ChatPanel />}
+            </aside>
+          </>
         )}
         {dragOver && <div className="drop-overlay">Drop PDFs to open</div>}
       </div>

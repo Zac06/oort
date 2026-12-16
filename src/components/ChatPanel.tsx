@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { askAi, buildRequest, type AttachedDoc } from "../lib/ai";
+import { Markdown } from "../lib/markdown";
 import { errorMessage, uid } from "../lib/tauri";
 import { useApp } from "../state/store";
 import { Icon } from "./Icon";
@@ -237,7 +238,11 @@ export function ChatPanel() {
                 </div>
               )}
               <div className="msg-body">
-                {m.content || (chatBusy && m.id === messages[messages.length - 1]?.id ? "…" : "")}
+                {m.content ? (
+                  <Markdown text={m.content} />
+                ) : chatBusy && m.id === messages[messages.length - 1]?.id ? (
+                  "…"
+                ) : null}
               </div>
               {m.role === "assistant" && m.content && !m.error && (
                 <button className="link-btn" style={{ alignSelf: "flex-start", fontSize: 11.5 }} onClick={() => copy(m.content)}>

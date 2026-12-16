@@ -1,7 +1,7 @@
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
-import type { PageSize, PageText, TextItemRect } from "./types";
+import type { Bookmark, PageSize, PageText, TextItemRect } from "./types";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -41,8 +41,43 @@ export async function readPageSizes(doc: PDFDocumentProxy): Promise<PageSize[]> 
   return sizes;
 }
 
-/** Map of 1-based page number to the first outline entry pointing at it. */
-export async function readCaptions(doc: PDFDocumentProxy): Promise<Record<number, string>> {
+type RawOutline = { title?: string; dest?: unknown; items?: RawOutline[] };
+
+async function destPage(doc: PDFDocumentProxy, dest: unknown): Promise<number | null> {
+  try {
+    let target = dest;
+    if (typeof target === "string") target = await doc.getDestination(target);
+    if (!Array.isArray(target) || !target[0]) return null;
+    const index = await doc.getPageIndex(target[0] as Parameters<PDFDocumentProxy["getPageIndex"]>[0]);
+    return Number.isInteger(index) && index >= 0 ? index : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Document outline as a nested bookmark tree; destinations resolve to 0-based page indices. */
+export async function readBookmarks(doc: PDFDocumentProxy): Promise<Bookmark[]> {
+  try {
+    const outline = ((await doc.getOutline()) ?? []) as RawOutline[];
+    const convert = async (items: RawOutline[]): Promise<Bookmark[]> => {
+      const out: Bookmark[] = [];
+      for (const item of items) {
+        out.push({
+          title: (item.title ?? "").trim() || "Untitled",
+          page: await destPage(doc, item.dest),
+          children: await convert(item.items ?? []),
+        });
+      }
+      return out;
+    };
+    return await convert(outline);
+  } catch {
+    return [];
+  }
+}
+
+/** Map of 1-based page number to the page label or the first bookmark pointing at it. */
+export async function readCaptions(doc: PDFDocumentProxy, bookmarks?: Bookmark[]): Promise<Record<number, string>> {
   const captions: Record<number, string> = {};
   try {
     const labels = await doc.getPageLabels();
@@ -52,24 +87,16 @@ export async function readCaptions(doc: PDFDocumentProxy): Promise<Record<number
   } catch {
     // page labels are optional
   }
-  try {
-    const outline = await doc.getOutline();
-    for (const item of outline ?? []) {
-      try {
-        let dest = item.dest;
-        if (typeof dest === "string") dest = await doc.getDestination(dest);
-        if (Array.isArray(dest) && dest[0]) {
-          const index = await doc.getPageIndex(dest[0] as Parameters<PDFDocumentProxy["getPageIndex"]>[0]);
-          const pageNumber = index + 1;
-          if (captions[pageNumber] === undefined || /^\d+$/.test(captions[pageNumber])) captions[pageNumber] = item.title;
-        }
-      } catch {
-        // unresolvable outline destinations are skipped
+  const walk = (items: Bookmark[]) => {
+    for (const item of items) {
+      if (item.page !== null) {
+        const pageNumber = item.page + 1;
+        if (captions[pageNumber] === undefined || /^\d+$/.test(captions[pageNumber])) captions[pageNumber] = item.title;
       }
+      walk(item.children);
     }
-  } catch {
-    // outlines are optional
-  }
+  };
+  walk(bookmarks ?? (await readBookmarks(doc)));
   return captions;
 }
 

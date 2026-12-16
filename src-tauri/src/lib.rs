@@ -15,6 +15,7 @@ pub fn run() {
             store::store_load,
             store::store_save,
             store::data_dir,
+            store::startup_files,
             store::read_file,
             store::write_file,
             store::write_temp,

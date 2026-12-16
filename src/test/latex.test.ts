@@ -29,5 +29,6 @@ describe("LaTeX", () => {
   it("throws on invalid TeX instead of returning an empty SVG", () => {
     expect(() => latexToSvg("\\frac{1}{", 16)).toThrow(/brace/i);
     expect(() => latexToSvg("\\notacommand x", 16)).toThrow();
+    expect(() => latexToSvg("\\href{javascript:alert(1)}{click}", 16)).toThrow();
   });
 });

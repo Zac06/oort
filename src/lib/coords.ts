@@ -82,3 +82,16 @@ export function scaleForPage(size: PageSize, mode: ZoomMode, manualZoom: number,
 export function zoomPercent(scale: number): number {
   return Math.round((scale / CSS_PX_PER_PT) * 100);
 }
+
+export const MIN_ZOOM = 0.25;
+export const MAX_ZOOM = 5;
+
+export function clampZoom(ratio: number): number {
+  return clamp(ratio, MIN_ZOOM, MAX_ZOOM);
+}
+
+/** Multiplier for one wheel / trackpad-pinch step; negative deltaY zooms in. */
+export function wheelZoomFactor(deltaY: number, deltaMode = 0): number {
+  const px = deltaY * (deltaMode === 1 ? 16 : deltaMode === 2 ? 400 : 1);
+  return clamp(Math.exp(-px * 0.0025), 0.5, 2);
+}

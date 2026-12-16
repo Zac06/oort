@@ -44,6 +44,29 @@ pub fn data_dir(app: AppHandle) -> Result<String, String> {
     Ok(dir.to_string_lossy().into_owned())
 }
 
+fn pdf_paths<I: IntoIterator<Item = std::ffi::OsString>>(args: I) -> Vec<String> {
+    args.into_iter()
+        .filter_map(|arg| {
+            let path = PathBuf::from(arg);
+            let is_pdf = path
+                .extension()
+                .map(|ext| ext.to_string_lossy().eq_ignore_ascii_case("pdf"))
+                .unwrap_or(false);
+            if is_pdf && path.is_file() {
+                Some(path.to_string_lossy().into_owned())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// PDF files passed as command-line arguments, e.g. `oort paper.pdf`.
+#[tauri::command]
+pub fn startup_files() -> Vec<String> {
+    pdf_paths(std::env::args_os().skip(1))
+}
+
 fn pct_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -104,4 +127,38 @@ pub fn write_temp(request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let path = dir.join(safe);
     fs::write(&path, raw_body(request)?).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    #[test]
+    fn startup_files_keeps_existing_pdf_arguments_only() {
+        let dir = std::env::temp_dir().join(format!("oort-test-cli-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let lower = dir.join("paper.pdf");
+        let upper = dir.join("PAPER.PDF");
+        let text = dir.join("notes.txt");
+        fs::write(&lower, b"%PDF").unwrap();
+        fs::write(&upper, b"%PDF").unwrap();
+        fs::write(&text, b"text").unwrap();
+        let args: Vec<OsString> = vec![
+            lower.clone().into_os_string(),
+            upper.clone().into_os_string(),
+            text.into_os_string(),
+            dir.join("missing.pdf").into_os_string(),
+            OsString::from("--flag"),
+        ];
+        let found = pdf_paths(args);
+        assert_eq!(
+            found,
+            vec![
+                lower.to_string_lossy().into_owned(),
+                upper.to_string_lossy().into_owned()
+            ]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

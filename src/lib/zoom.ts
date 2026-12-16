@@ -1,4 +1,4 @@
-import { CSS_PX_PER_PT, scaleForPage, zoomPercent } from "./coords";
+import { CSS_PX_PER_PT, clampZoom, scaleForPage, zoomPercent } from "./coords";
 import { useApp } from "../state/store";
 
 export function zoomRatio(tabId: string): number | null {
@@ -11,7 +11,7 @@ export function zoomRatio(tabId: string): number | null {
 
 export function zoomTo(tabId: string, ratio: number): void {
   const store = useApp.getState();
-  store.patchTab(tabId, { zoomMode: "manual", manualZoom: Math.min(5, Math.max(0.25, ratio)) });
+  store.patchTab(tabId, { zoomMode: "manual", manualZoom: clampZoom(ratio) });
 }
 
 export function zoomIn(tabId: string): void {

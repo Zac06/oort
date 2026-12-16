@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { exportPdf } from "../lib/annotations";
-import { indexPageText, isPasswordError, loadPdf, readCaptions, readPageSizes, type PDFDocumentProxy } from "../lib/pdf";
+import { clampZoom } from "../lib/coords";
+import { indexPageText, isPasswordError, loadPdf, readBookmarks, readCaptions, readPageSizes, type PDFDocumentProxy } from "../lib/pdf";
 import {
   DESKTOP_ONLY,
   baseName,
@@ -17,8 +18,10 @@ import {
 } from "../lib/tauri";
 import {
   DEFAULT_SETTINGS,
+  PANEL_LIMITS,
   type AiConfig,
   type Annotation,
+  type Bookmark,
   type ChatMessage,
   type Conversation,
   type PageSize,
@@ -35,6 +38,7 @@ export interface TabState {
   bytes: Uint8Array;
   pageCount: number;
   pageSizes: PageSize[];
+  bookmarks: Bookmark[];
   captions: Record<number, string>;
   annotations: Annotation[];
   past: Annotation[][];
@@ -48,8 +52,28 @@ export interface TabState {
   tool: ToolMode;
 }
 
+interface SavedView {
+  zoomMode: ZoomMode;
+  manualZoom: number;
+  scrollX: number;
+  scrollY: number;
+}
+
 const docs = new Map<string, PDFDocumentProxy>();
 const textJobs = new Map<string, Promise<PageText>>();
+let docViews: Record<string, SavedView> = {};
+
+type ViewDoc = Pick<TabState, "path" | "name" | "bytes">;
+
+function docViewKey(tab: ViewDoc): string {
+  return tab.path ?? `local:${tab.name}:${tab.bytes.byteLength}`;
+}
+
+export function savedScrollFor(tab: ViewDoc): { x: number; y: number } | null {
+  const saved = docViews[docViewKey(tab)];
+  if (!saved) return null;
+  return { x: saved.scrollX, y: saved.scrollY };
+}
 
 export function docFor(tabId: string): PDFDocumentProxy | undefined {
   return docs.get(tabId);
@@ -112,6 +136,7 @@ interface AppState {
   commitAnnotations: (id: string, next: Annotation[] | ((prev: Annotation[]) => Annotation[])) => void;
   undo: (id: string) => void;
   redo: (id: string) => void;
+  rememberView: (tabId: string, scrollX: number, scrollY: number) => void;
   saveTab: (id: string, saveAs: boolean) => Promise<boolean>;
   ensurePageText: (tabId: string, pageIndex: number) => Promise<PageText | null>;
 
@@ -133,6 +158,8 @@ function mergeSettings(saved: Partial<Settings> | null): Settings {
     inkColor: saved?.inkColor ?? base.inkColor,
     inkWidth: saved?.inkWidth ?? base.inkWidth,
     signatures: saved?.signatures ?? base.signatures,
+    leftPanelWidth: Math.min(PANEL_LIMITS.left.max, Math.max(PANEL_LIMITS.left.min, saved?.leftPanelWidth ?? base.leftPanelWidth)),
+    rightPanelWidth: Math.min(PANEL_LIMITS.right.max, Math.max(PANEL_LIMITS.right.min, saved?.rightPanelWidth ?? base.rightPanelWidth)),
     ai: {
       ...base.ai,
       ...(ai ?? {}),
@@ -180,10 +207,12 @@ export const useApp = create<AppState>((set, get) => ({
   chatBusy: false,
 
   init: async () => {
-    const [settings, chats] = await Promise.all([
+    const [settings, chats, views] = await Promise.all([
       storeLoad<Partial<Settings> | null>("settings", null as Partial<Settings> | null),
       storeLoad<{ conversations: Conversation[]; activeId: string | null }>("chats", { conversations: [], activeId: null }),
+      storeLoad<Record<string, SavedView> | null>("views", null as Record<string, SavedView> | null),
     ]);
+    docViews = views && typeof views === "object" ? views : {};
     set({
       settings: mergeSettings(settings),
       conversations: chats.conversations ?? [],
@@ -229,7 +258,9 @@ export const useApp = create<AppState>((set, get) => ({
       }
       throw new Error(errorMessage(e));
     }
-    const [pageSizes, captions] = await Promise.all([readPageSizes(doc), readCaptions(doc)]);
+    const [pageSizes, bookmarks] = await Promise.all([readPageSizes(doc), readBookmarks(doc)]);
+    const captions = await readCaptions(doc, bookmarks);
+    const savedView = docViews[docViewKey({ name, path, bytes })];
     const id = uid();
     docs.set(id, doc);
     const tab: TabState = {
@@ -239,13 +270,14 @@ export const useApp = create<AppState>((set, get) => ({
       bytes,
       pageCount: doc.numPages,
       pageSizes,
+      bookmarks,
       captions,
       annotations: [],
       past: [],
       future: [],
       currentPage: 0,
-      zoomMode: get().settings.defaultZoom,
-      manualZoom: 1,
+      zoomMode: savedView?.zoomMode ?? get().settings.defaultZoom,
+      manualZoom: savedView ? clampZoom(savedView.manualZoom) : 1,
       dirty: false,
       selectedId: null,
       pageTexts: {},
@@ -339,6 +371,30 @@ export const useApp = create<AppState>((set, get) => ({
         return { ...t, annotations: next, past: [...t.past, t.annotations].slice(-50), future: t.future.slice(1), dirty: true, selectedId: stillExists ? t.selectedId : null };
       }),
     })),
+
+  rememberView: (tabId, scrollX, scrollY) => {
+    const tab = get().tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+    const view: SavedView = {
+      zoomMode: tab.zoomMode,
+      manualZoom: tab.manualZoom,
+      scrollX: Math.min(1, Math.max(0, scrollX)),
+      scrollY: Math.min(1, Math.max(0, scrollY)),
+    };
+    const key = docViewKey(tab);
+    const prev = docViews[key];
+    if (
+      prev &&
+      prev.zoomMode === view.zoomMode &&
+      prev.manualZoom === view.manualZoom &&
+      Math.abs(prev.scrollX - view.scrollX) < 0.0002 &&
+      Math.abs(prev.scrollY - view.scrollY) < 0.0002
+    ) {
+      return;
+    }
+    docViews[key] = view;
+    saveSoon("views", docViews);
+  },
 
   saveTab: async (id, saveAs) => {
     const tab = get().tabs.find((t) => t.id === id);
