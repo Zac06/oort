@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="mist" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F8FAFB"/>
+      <stop offset="1" stop-color="#E3E8EE"/>
+    </linearGradient>
+    <clipPath id="tile">
+      <rect x="32" y="32" width="960" height="960" rx="228"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect x="32" y="32" width="960" height="960" fill="url(#mist)"/>
+    <circle cx="512" cy="516" r="430" fill="#2F5BE0" opacity="0.07"/>
+  </g>
+  <rect x="33" y="33" width="958" height="958" rx="227" fill="none" stroke="#D5DCE5" stroke-width="4"/>
+
+  <!-- orbit, behind the page -->
+  <g transform="rotate(-22 512 516)" fill="none" stroke-linecap="round">
+    <ellipse cx="512" cy="516" rx="372" ry="158" stroke="#2F5BE0" stroke-width="44" opacity="0.9"/>
+  </g>
+
+  <!-- page -->
+  <g>
+    <rect x="336" y="222" width="352" height="468" rx="42" fill="#101319"/>
+    <rect x="398" y="322" width="228" height="30" rx="15" fill="#F2F4F6"/>
+    <rect x="398" y="394" width="172" height="30" rx="15" fill="#F2F4F6" opacity="0.82"/>
+    <rect x="398" y="466" width="228" height="30" rx="15" fill="#F2F4F6" opacity="0.82"/>
+    <rect x="398" y="538" width="118" height="30" rx="15" fill="#F2F4F6" opacity="0.5"/>
+  </g>
+
+  <!-- front half of the orbit crossing the page -->
+  <g transform="rotate(-22 512 516)" fill="none" stroke-linecap="round">
+    <path d="M 512 674 A 372 158 0 0 1 512 358" stroke="#2F5BE0" stroke-width="44" transform="rotate(180 512 516)"/>
+  </g>
+
+  <!-- comet -->
+  <g transform="rotate(-22 512 516)">
+    <circle cx="193" cy="606" r="40" fill="#101319"/>
+    <circle cx="193" cy="606" r="24" fill="#F8FAFB"/>
+    <circle cx="193" cy="606" r="11" fill="#2F5BE0"/>
+  </g>
+</svg>
