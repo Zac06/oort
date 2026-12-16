@@ -31,7 +31,7 @@ Build from source:
 - Node.js 20 or newer and npm
 - [Tauri v2 system prerequisites](https://tauri.app/start/prerequisites/) for your platform
 - CMake and Clang (needed to compile `whisper-rs` / whisper.cpp)
-  - Debian/Ubuntu: `sudo apt install cmake clang libclang-dev build-essential curl wget file libssl-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev libayatana-appindicator3-dev`
+  - Debian/Ubuntu: `sudo apt install cmake clang libclang-dev build-essential curl wget file libssl-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf libxdo-dev libayatana-appindicator3-dev`
   - macOS: `xcode-select --install` plus `brew install cmake`
   - Windows: Visual Studio Build Tools with the C++ workload, plus CMake and LLVM/Clang
 
