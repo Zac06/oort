@@ -631,8 +631,6 @@ body.resizing-panel * {
 }
 .page-rotator {
   position: absolute;
-  left: 50%;
-  top: 50%;
   transform-origin: center center;
 }
 .page-canvas {

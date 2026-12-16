@@ -75,6 +75,10 @@ function PageViewImpl({ tabId, pageIndex, size, scale, tool, hits, isCurrent, re
 
   const dims = rotatedDims(size, scale);
   const un = unrotatedDims(size, scale);
+  // Whole CSS pixels: a fractional page box makes the compositor resample the page bitmap at fractional zooms.
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  const cssW = Math.max(1, Math.round(un.w));
+  const cssH = Math.max(1, Math.round(un.h));
   const pageAnns = annotations.filter((a) => a.page === pageIndex);
 
   useEffect(() => {
@@ -101,13 +105,12 @@ function PageViewImpl({ tabId, pageIndex, size, scale, tool, hits, isCurrent, re
     let cancelled = false;
     let task: RenderTask | null = null;
     let textLayer: TextLayer | null = null;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     const viewport = page.getViewport({ scale });
     const hi = page.getViewport({ scale: scale * dpr });
-    canvas.width = Math.max(1, Math.floor(hi.width));
-    canvas.height = Math.max(1, Math.floor(hi.height));
-    canvas.style.width = `${viewport.width}px`;
-    canvas.style.height = `${viewport.height}px`;
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    canvas.style.width = `${cssW}px`;
+    canvas.style.height = `${cssH}px`;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.fillStyle = "#ffffff";
@@ -297,7 +300,13 @@ function PageViewImpl({ tabId, pageIndex, size, scale, tool, hits, isCurrent, re
       <div className="page-number-tag">{pageIndex + 1}</div>
       <div
         className="page-rotator"
-        style={{ width: un.w, height: un.h, transform: `translate(-50%, -50%) rotate(${size.rot}deg)` }}
+        style={{
+          width: cssW,
+          height: cssH,
+          left: Math.round((dims.w - cssW) / 2),
+          top: Math.round((dims.h - cssH) / 2),
+          transform: size.rot ? `rotate(${size.rot}deg)` : undefined,
+        }}
       >
         <canvas ref={canvasRef} className="page-canvas" />
         {!rendered && <div className="page-placeholder">…</div>}
