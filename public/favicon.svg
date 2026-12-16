@@ -28,10 +28,6 @@
     <rect x="398" y="538" width="118" height="30" rx="15" fill="#F2F4F6" opacity="0.5"/>
   </g>
 
-  <!-- front half of the orbit crossing the page -->
-  <g transform="rotate(-22 512 516)" fill="none" stroke-linecap="round">
-    <path d="M 512 674 A 372 158 0 0 1 512 358" stroke="#2F5BE0" stroke-width="44" transform="rotate(180 512 516)"/>
-  </g>
 
   <!-- comet -->
   <g transform="rotate(-22 512 516)">
