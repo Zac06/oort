@@ -23,6 +23,25 @@ export default defineConfig(() => ({
     // Top-level await in the PDF font-metrics and LaTeX modules needs a modern target.
     target: "es2022",
   },
+  optimizeDeps: {
+    rolldownOptions: {
+      plugins: [
+        {
+          name: "mathjax-version",
+          // Vite pre-bundles MathJax for dev, so the shim must also run inside the optimizer.
+          load(id: string) {
+            if (id.replace(/\\/g, "/").endsWith("mathjax-full/js/components/version.js")) {
+              return {
+                code: '"use strict"; Object.defineProperty(exports, "__esModule", { value: true }); exports.VERSION = "3.2.1";',
+                map: null,
+              };
+            }
+            return null;
+          },
+        },
+      ],
+    },
+  },
   // Vite options tailored for Tauri development
   clearScreen: false,
   server: {
