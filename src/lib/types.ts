@@ -75,6 +75,8 @@ export interface TextItemRect {
   y: number;
   w: number;
   h: number;
+  /** Cumulative glyph widths as a fraction of `w`, matching the pdf.js text layer's horizontal scale. */
+  offsets?: number[];
 }
 
 export interface PageText {

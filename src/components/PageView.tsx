@@ -154,6 +154,7 @@ function PageViewImpl({ tabId, pageIndex, size, scale, tool, hits, isCurrent, re
     const store = useApp.getState();
     store.patchTab(tabId, { selectedId: ann.id });
     const origin = toNorm(e.clientX, e.clientY);
+    const base = ann;
     let pushed = false;
     const move = (ev: PointerEvent) => {
       const cur = toNorm(ev.clientX, ev.clientY);
@@ -165,7 +166,7 @@ function PageViewImpl({ tabId, pageIndex, size, scale, tool, hits, isCurrent, re
         pushed = true;
       }
       useApp.getState().applyAnnotations(tabId, (prev) =>
-        prev.map((a) => (a.id === ann.id ? (mode === "move" ? moveAnn(a, dx, dy) : resizeAnn(a, dx, dy, size)) : a)),
+        prev.map((a) => (a.id === ann.id ? (mode === "move" ? moveAnn(base, dx, dy) : resizeAnn(base, dx, dy, size)) : a)),
       );
     };
     const up = () => {

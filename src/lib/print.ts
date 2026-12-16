@@ -19,9 +19,12 @@ export async function printTab(tabId: string): Promise<void> {
     }
     root.replaceChildren();
     const images: HTMLImageElement[] = [];
+    const urls: string[] = [];
+    // 144 dpi for short documents; large ones drop to 108 dpi so the dialog is not held up for long.
+    const scale = doc.numPages > 12 ? 1.5 : 2;
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i);
-      const viewport = page.getViewport({ scale: 2 });
+      const viewport = page.getViewport({ scale });
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.ceil(viewport.width));
       canvas.height = Math.max(1, Math.ceil(viewport.height));
@@ -30,8 +33,12 @@ export async function printTab(tabId: string): Promise<void> {
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       await page.render({ canvasContext: ctx, viewport }).promise;
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+      if (!blob) throw new Error("Could not encode the page image");
+      const url = URL.createObjectURL(blob);
+      urls.push(url);
       const img = document.createElement("img");
-      img.src = canvas.toDataURL("image/jpeg", 0.92);
+      img.src = url;
       root.appendChild(img);
       images.push(img);
     }
@@ -39,6 +46,7 @@ export async function printTab(tabId: string): Promise<void> {
     await Promise.all(images.map((img) => img.decode().catch(() => undefined)));
     const cleanup = () => {
       root?.replaceChildren();
+      for (const url of urls) URL.revokeObjectURL(url);
     };
     window.addEventListener("afterprint", cleanup, { once: true });
     window.print();

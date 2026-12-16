@@ -276,11 +276,32 @@ export function Viewer() {
 
   const selectedSize: PageSize | undefined = selected ? tab.pageSizes[selected.page] : undefined;
 
+  const stepPresentation = (delta: number) => {
+    const store = useApp.getState();
+    const current = store.tabs.find((t) => t.id === store.activeTabId);
+    if (!current) return;
+    store.goToPage(current.id, current.currentPage + delta);
+  };
+
   if (presenting) {
     const size = tab.pageSizes[tab.currentPage];
     const scale = scaleForPage(size, "page-fit", 1, viewerSize);
     return (
-      <div className="present-stage" ref={scrollRef} tabIndex={0} aria-label={`${tab.name} presentation, page ${tab.currentPage + 1} of ${tab.pageCount}`}>
+      <div
+        className="present-stage"
+        ref={scrollRef}
+        tabIndex={0}
+        aria-label={`${tab.name} presentation, page ${tab.currentPage + 1} of ${tab.pageCount}`}
+        onClick={(e) => {
+          if (e.button !== 0) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          stepPresentation(e.clientX - rect.left < rect.width / 2 ? -1 : 1);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          stepPresentation(-1);
+        }}
+      >
         <PageView
           tabId={tab.id}
           pageIndex={tab.currentPage}

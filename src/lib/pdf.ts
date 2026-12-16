@@ -111,6 +111,8 @@ export async function indexPageText(doc: PDFDocumentProxy, pageIndex: number): P
   const items: TextItemRect[] = [];
   const parts: string[] = [];
   let lastY: number | null = null;
+  // pdf.js stretches each text-layer span to `item.width` after measuring it with this same font.
+  const measure = typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
   for (const item of content.items) {
     if (!("str" in item)) continue;
     const str = item.str;
@@ -124,12 +126,23 @@ export async function indexPageText(doc: PDFDocumentProxy, pageIndex: number): P
     const width = (item.width as number) || 0;
     const left = tx[4];
     const baseline = tx[5];
+    const family = content.styles?.[item.fontName]?.fontFamily;
+    let offsets: number[] | undefined;
+    if (measure && family && fontHeight > 0 && str.length > 1) {
+      measure.font = `${fontHeight}px ${family}`;
+      const total = measure.measureText(str).width;
+      if (total > 0) {
+        offsets = [0];
+        for (let i = 1; i <= str.length; i++) offsets.push(measure.measureText(str.slice(0, i)).width / total);
+      }
+    }
     const rect: TextItemRect = {
       str,
       x: Math.max(0, Math.min(1, left / pageW)),
       y: Math.max(0, Math.min(1, (baseline - fontHeight * 0.92) / pageH)),
       w: Math.max(0, Math.min(1, width / pageW)),
       h: Math.max(0, Math.min(1, (fontHeight * 1.15) / pageH)),
+      offsets,
     };
     items.push(rect);
     if (lastY !== null && Math.abs(baseline - lastY) > fontHeight * 0.5) parts.push("\n");
@@ -152,11 +165,13 @@ export function findOccurrences(page: PageText, query: string): { index: number;
       const at = hay.indexOf(needle, from);
       if (at < 0) break;
       const len = item.str.length || 1;
+      const start = item.offsets ? item.offsets[at] : at / len;
+      const end = item.offsets ? item.offsets[Math.min(at + needle.length, len)] : Math.min(1, (at + needle.length) / len);
       results.push({
         index: counter++,
-        x: item.x + item.w * (at / len),
+        x: item.x + item.w * start,
         y: item.y,
-        w: item.w * (needle.length / len),
+        w: item.w * (end - start),
         h: item.h,
       });
       from = at + needle.length;

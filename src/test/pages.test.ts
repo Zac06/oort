@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { everyNPages, parsePageRanges, splitGroups } from "../lib/pages";
+import { findOccurrences } from "../lib/pdf";
+import type { PageText } from "../lib/types";
 
 describe("page ranges", () => {
   it("parses single pages, ranges and open ranges in order", () => {
@@ -23,5 +25,24 @@ describe("page ranges", () => {
   it("splits into chunks of n pages with a shorter last chunk", () => {
     expect(everyNPages(3, 8)).toEqual([[1, 2, 3], [4, 5, 6], [7, 8]]);
     expect(everyNPages(0, 3)).toEqual([[1], [2], [3]]);
+  });
+});
+
+describe("search hit geometry", () => {
+  it("uses measured glyph offsets for a partial match", () => {
+    const page: PageText = {
+      text: "abcdef",
+      items: [{ str: "abcdef", x: 0.1, y: 0.2, w: 0.6, h: 0.05, offsets: [0, 0.1, 0.2, 0.35, 0.5, 0.6, 1] }],
+    };
+    const [hit] = findOccurrences(page, "cd");
+    expect(hit.x).toBeCloseTo(0.1 + 0.6 * 0.2, 6);
+    expect(hit.w).toBeCloseTo(0.6 * 0.3, 6);
+  });
+
+  it("falls back to proportional offsets when glyph widths are missing", () => {
+    const page: PageText = { text: "abcdef", items: [{ str: "abcdef", x: 0, y: 0, w: 0.6, h: 0.05 }] };
+    const [hit] = findOccurrences(page, "cd");
+    expect(hit.x).toBeCloseTo(0.2, 6);
+    expect(hit.w).toBeCloseTo(0.2, 6);
   });
 });

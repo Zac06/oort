@@ -41,6 +41,7 @@ export interface TabState {
   bookmarks: Bookmark[];
   captions: Record<number, string>;
   annotations: Annotation[];
+  saved: string;
   past: Annotation[][];
   future: Annotation[][];
   currentPage: number;
@@ -273,6 +274,7 @@ export const useApp = create<AppState>((set, get) => ({
       bookmarks,
       captions,
       annotations: [],
+      saved: "[]",
       past: [],
       future: [],
       currentPage: 0,
@@ -334,7 +336,7 @@ export const useApp = create<AppState>((set, get) => ({
   pushHistory: (id) =>
     set((s) => ({
       tabs: s.tabs.map((t) =>
-        t.id === id ? { ...t, past: [...t.past.slice(-49), t.annotations], future: [], dirty: true } : t,
+        t.id === id ? { ...t, past: [...t.past.slice(-49), t.annotations], future: [] } : t,
       ),
     })),
 
@@ -343,7 +345,7 @@ export const useApp = create<AppState>((set, get) => ({
       tabs: s.tabs.map((t) => {
         if (t.id !== id) return t;
         const annotations = typeof next === "function" ? next(t.annotations) : next;
-        return { ...t, annotations, dirty: true };
+        return { ...t, annotations, dirty: JSON.stringify(annotations) !== t.saved };
       }),
     })),
 
@@ -358,7 +360,14 @@ export const useApp = create<AppState>((set, get) => ({
         if (t.id !== id || t.past.length === 0) return t;
         const previous = t.past[t.past.length - 1];
         const stillExists = t.selectedId && previous.some((a) => a.id === t.selectedId);
-        return { ...t, annotations: previous, past: t.past.slice(0, -1), future: [t.annotations, ...t.future].slice(0, 50), dirty: true, selectedId: stillExists ? t.selectedId : null };
+        return {
+          ...t,
+          annotations: previous,
+          past: t.past.slice(0, -1),
+          future: [t.annotations, ...t.future].slice(0, 50),
+          dirty: JSON.stringify(previous) !== t.saved,
+          selectedId: stillExists ? t.selectedId : null,
+        };
       }),
     })),
 
@@ -368,7 +377,14 @@ export const useApp = create<AppState>((set, get) => ({
         if (t.id !== id || t.future.length === 0) return t;
         const next = t.future[0];
         const stillExists = t.selectedId && next.some((a) => a.id === t.selectedId);
-        return { ...t, annotations: next, past: [...t.past, t.annotations].slice(-50), future: t.future.slice(1), dirty: true, selectedId: stillExists ? t.selectedId : null };
+        return {
+          ...t,
+          annotations: next,
+          past: [...t.past, t.annotations].slice(-50),
+          future: t.future.slice(1),
+          dirty: JSON.stringify(next) !== t.saved,
+          selectedId: stillExists ? t.selectedId : null,
+        };
       }),
     })),
 
@@ -408,7 +424,7 @@ export const useApp = create<AppState>((set, get) => ({
           if (!target) return false;
         }
         await writeBytes(target, out);
-        get().patchTab(id, { dirty: false, path: target, name: baseName(target) });
+        get().patchTab(id, { dirty: false, saved: JSON.stringify(tab.annotations), path: target, name: baseName(target) });
         get().toast(`Saved ${baseName(target)}`, "success");
         return true;
       }
@@ -419,7 +435,7 @@ export const useApp = create<AppState>((set, get) => ({
         name = asked.toLowerCase().endsWith(".pdf") ? asked : `${asked}.pdf`;
       }
       downloadBlob(name, out);
-      get().patchTab(id, { dirty: false });
+      get().patchTab(id, { dirty: false, saved: JSON.stringify(tab.annotations) });
       get().toast(`Downloaded ${name}`, "success");
       return true;
     } catch (e) {

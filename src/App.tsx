@@ -212,6 +212,24 @@ export default function App() {
     };
   }, [ready]);
 
+  // Keep trackpad pinch / Ctrl+wheel from zooming the whole webview; the viewer zooms the document itself.
+  useEffect(() => {
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) e.preventDefault();
+    };
+    const onGesture = (e: Event) => e.preventDefault();
+    window.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("gesturestart", onGesture);
+    window.addEventListener("gesturechange", onGesture);
+    window.addEventListener("gestureend", onGesture);
+    return () => {
+      window.removeEventListener("wheel", onWheel);
+      window.removeEventListener("gesturestart", onGesture);
+      window.removeEventListener("gesturechange", onGesture);
+      window.removeEventListener("gestureend", onGesture);
+    };
+  }, []);
+
   // Leaving browser fullscreen (Esc or system gesture) also leaves presentation mode.
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -382,7 +400,7 @@ export default function App() {
         {dragOver && <div className="drop-overlay">Drop PDFs to open</div>}
       </div>
       <StatusBar />
-      {presentation && <div className={`present-hint${hintVisible ? " show" : ""}`}>← → change page · Esc to exit</div>}
+      {presentation && <div className={`present-hint${hintVisible ? " show" : ""}`}>← → or click a side · right-click back · Esc to exit</div>}
       <SettingsDialog />
       <PasswordPrompt />
       <Toasts />

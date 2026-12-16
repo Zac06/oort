@@ -635,7 +635,7 @@ function AboutSection() {
               ["Ctrl + F", "Search in the document"],
               ["Ctrl + Z / Ctrl + Y", "Undo / Redo an annotation change"],
               ["Ctrl + + / − / 0", "Zoom in / out / 100%"],
-              ["F5", "Presentation mode (arrows change page, Esc exits)"],
+              ["F5", "Presentation mode (arrows or clicking a side change page, Esc exits)"],
               ["Delete", "Remove the selected annotation"],
             ] as const
           ).map(([keys, action]) => (

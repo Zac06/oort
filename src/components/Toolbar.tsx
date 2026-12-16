@@ -5,11 +5,12 @@ import { latexToSvg } from "../lib/latex";
 import { enterPresentation } from "../lib/present";
 import { printTab } from "../lib/print";
 import { uid } from "../lib/tauri";
-import type { Annotation, ImageAnn, PageSize, TextAnn, ToolMode } from "../lib/types";
+import { HIGHLIGHT_PALETTE, type Annotation, type ImageAnn, type PageSize, type TextAnn, type ToolMode } from "../lib/types";
 import { activeTab, useApp } from "../state/store";
 import { zoomIn, zoomOut } from "../lib/zoom";
 import { Dialog, ErrorLine } from "./Dialog";
 import { Icon } from "./Icon";
+import { rememberHighlight } from "./PropertiesBar";
 import { cycleZoomMode } from "./StatusBar";
 
 function addAtCenter(make: (size: PageSize, pageIndex: number) => Annotation): void {
@@ -147,20 +148,28 @@ export function Toolbar() {
   const toggleRightPanel = useApp((s) => s.toggleRightPanel);
   const signatures = useApp((s) => s.settings.signatures);
   const theme = useApp((s) => s.settings.theme);
+  const highlightLast = useApp((s) => s.settings.highlightLast);
+  const inkColor = useApp((s) => s.settings.inkColor);
+  const inkWidth = useApp((s) => s.settings.inkWidth);
 
   const [latexOpen, setLatexOpen] = useState(false);
-  const [sigOpen, setSigOpen] = useState(false);
+  const [sigMenu, setSigMenu] = useState<{ top: number; right: number } | null>(null);
   const sigRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!sigOpen) return;
+    if (!sigMenu) return;
     const onDown = (e: MouseEvent) => {
-      if (sigRef.current && !sigRef.current.contains(e.target as Node)) setSigOpen(false);
+      if (sigRef.current && !sigRef.current.contains(e.target as Node)) setSigMenu(null);
     };
+    const onResize = () => setSigMenu(null);
     window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [sigOpen]);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [sigMenu]);
 
   const tabId = tab?.id ?? null;
   const tool: ToolMode = tab?.tool ?? "select";
@@ -195,7 +204,7 @@ export function Toolbar() {
   };
 
   const placeSignature = (dataUrl: string) => {
-    setSigOpen(false);
+    setSigMenu(null);
     const img = new Image();
     img.onload = () => {
       addAtCenter((size, pageIndex): ImageAnn => {
@@ -233,7 +242,7 @@ export function Toolbar() {
   };
 
   const openSignatureSettings = () => {
-    setSigOpen(false);
+    setSigMenu(null);
     useApp.getState().setUi({ settingsOpen: true, settingsSection: "signatures" });
   };
 
@@ -272,7 +281,50 @@ export function Toolbar() {
         <Btn icon="cursor" title="Select and edit" active={tool === "select"} disabled={!tab} onClick={() => setTool("select")} />
         <Btn icon="text" title="Add a text box" disabled={!tab} onClick={addText} />
         <Btn icon="marker" title="Highlight selected text" active={tool === "highlight"} disabled={!tab} onClick={() => setTool(tool === "highlight" ? "select" : "highlight")} />
+        {tool === "highlight" && (
+          <div className="toolbar-group inline-palette" aria-label="Highlight colour">
+            {HIGHLIGHT_PALETTE.map((c) => (
+              <button
+                key={c.value}
+                className="swatch-btn"
+                title={c.name}
+                aria-label={`Highlight ${c.name}`}
+                aria-pressed={highlightLast.toLowerCase() === c.value.toLowerCase()}
+                onClick={() => rememberHighlight(c.value)}
+              >
+                <span className="swatch" style={{ background: c.value }} />
+              </button>
+            ))}
+            <input
+              type="color"
+              aria-label="Custom highlight colour"
+              value={highlightLast}
+              onChange={(e) => rememberHighlight(e.target.value)}
+            />
+          </div>
+        )}
         <Btn icon="pen" title="Draw with ink" active={tool === "draw"} disabled={!tab} onClick={() => setTool(tool === "draw" ? "select" : "draw")} />
+        {tool === "draw" && (
+          <div className="toolbar-group inline-palette" aria-label="Ink options">
+            <input
+              type="color"
+              aria-label="Ink colour"
+              value={inkColor}
+              onChange={(e) => useApp.getState().updateSettings({ inkColor: e.target.value })}
+            />
+            <input
+              type="range"
+              aria-label="Ink width"
+              min={1}
+              max={10}
+              step={0.5}
+              value={inkWidth}
+              style={{ width: 76 }}
+              onChange={(e) => useApp.getState().updateSettings({ inkWidth: parseFloat(e.target.value) })}
+            />
+            <span className="ink-width-label">{inkWidth} pt</span>
+          </div>
+        )}
         <Btn icon="comment" title="Place a comment note" active={tool === "comment"} disabled={!tab} onClick={() => setTool(tool === "comment" ? "select" : "comment")} />
         <Btn icon="sigma" title="Add a LaTeX formula" disabled={!tab} onClick={() => setLatexOpen(true)} />
         <Btn icon="image" title="Insert an image" disabled={!tab} onClick={() => imageRef.current?.click()} />
@@ -282,15 +334,17 @@ export function Toolbar() {
             title="Insert a signature"
             disabled={!tab}
             onClick={() => {
-              if (signatures.length === 0) {
-                setSigOpen(true);
+              if (sigMenu) {
+                setSigMenu(null);
                 return;
               }
-              setSigOpen((v) => !v);
+              const rect = sigRef.current?.getBoundingClientRect();
+              if (!rect) return;
+              setSigMenu({ top: rect.bottom + 6, right: Math.max(8, window.innerWidth - rect.right) });
             }}
           />
-          {sigOpen && (
-            <div className="menu" role="menu" aria-label="Signatures">
+          {sigMenu && (
+            <div className="menu" role="menu" aria-label="Signatures" style={{ top: sigMenu.top, right: sigMenu.right }}>
               {signatures.length === 0 ? (
                 <button role="menuitem" onClick={openSignatureSettings}>
                   <Icon name="signature" size={15} /> Draw a signature in Settings…
