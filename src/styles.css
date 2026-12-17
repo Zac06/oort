@@ -25,10 +25,16 @@
   --font-display: "Newsreader", Georgia, "Times New Roman", serif;
   --page-shadow: 0 1px 2px rgba(18, 28, 45, 0.08), 0 10px 26px -14px rgba(18, 28, 45, 0.22);
   --dialog-shadow: 0 24px 70px -20px rgba(10, 18, 32, 0.45), 0 2px 6px rgba(10, 18, 32, 0.08);
+  --mark-page: #101319;
+  --mark-ink: #f2f4f6;
+  --mark-ring: #3f67e2;
   color-scheme: light;
 }
 
 [data-theme="dark"] {
+  --mark-page: #f2f4f6;
+  --mark-ink: #101319;
+  --mark-ring: #5f86f5;
   --bg: #0e1116;
   --surface: #171b22;
   --surface-2: #1e232c;

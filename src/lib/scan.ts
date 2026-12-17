@@ -25,7 +25,8 @@ export function scanPages(
   let bestScore = Infinity;
   for (let i = lo; i < count; i++) {
     const e = edge(i);
-    if (!e || e[0] > bottom + margin) break;
+    if (!e) continue; // a frame that has not registered yet must not end the scan
+    if (e[0] > bottom + margin) break;
     first = Math.min(first, i);
     last = i;
     const score = mid >= e[0] && mid <= e[1] ? 0 : Math.min(Math.abs(e[0] - mid), Math.abs(e[1] - mid));

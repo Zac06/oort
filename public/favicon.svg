@@ -10,29 +10,33 @@
   </defs>
   <g clip-path="url(#tile)">
     <rect x="32" y="32" width="960" height="960" fill="url(#mist)"/>
-    <circle cx="512" cy="516" r="430" fill="#2F5BE0" opacity="0.07"/>
+    <circle cx="512" cy="512" r="430" fill="#2F5BE0" opacity="0.07"/>
   </g>
   <rect x="33" y="33" width="958" height="958" rx="227" fill="none" stroke="#D5DCE5" stroke-width="4"/>
 
-  <!-- orbit, behind the page -->
-  <g transform="rotate(-22 512 516)" fill="none" stroke-linecap="round">
-    <ellipse cx="512" cy="516" rx="372" ry="158" stroke="#2F5BE0" stroke-width="44" opacity="0.9"/>
+  <!-- orbit, full ring: its far (upper) half is hidden behind the page -->
+  <g transform="rotate(-22 512 512)" fill="none">
+    <ellipse cx="512" cy="512" rx="372" ry="158" stroke="#3F67E2" stroke-width="44"/>
   </g>
 
-  <!-- page -->
+  <!-- page, centered on the tile -->
   <g>
-    <rect x="336" y="222" width="352" height="468" rx="42" fill="#101319"/>
-    <rect x="398" y="322" width="228" height="30" rx="15" fill="#F2F4F6"/>
-    <rect x="398" y="394" width="172" height="30" rx="15" fill="#F2F4F6" opacity="0.82"/>
-    <rect x="398" y="466" width="228" height="30" rx="15" fill="#F2F4F6" opacity="0.82"/>
-    <rect x="398" y="538" width="118" height="30" rx="15" fill="#F2F4F6" opacity="0.5"/>
+    <rect x="336" y="278" width="352" height="468" rx="42" fill="#101319"/>
+    <rect x="398" y="389" width="228" height="30" rx="15" fill="#F2F4F6"/>
+    <rect x="398" y="461" width="172" height="30" rx="15" fill="#F2F4F6" opacity="0.82"/>
+    <rect x="398" y="533" width="228" height="30" rx="15" fill="#F2F4F6" opacity="0.82"/>
+    <rect x="398" y="605" width="118" height="30" rx="15" fill="#F2F4F6" opacity="0.5"/>
   </g>
 
+  <!-- orbit, near (lower) half: passes in front of the page -->
+  <g transform="rotate(-22 512 512)" fill="none">
+    <path d="M 140 512 A 372 158 0 0 0 884 512" stroke="#3F67E2" stroke-width="44"/>
+  </g>
 
-  <!-- comet -->
-  <g transform="rotate(-22 512 516)">
-    <circle cx="193" cy="606" r="40" fill="#101319"/>
-    <circle cx="193" cy="606" r="24" fill="#F8FAFB"/>
-    <circle cx="193" cy="606" r="11" fill="#2F5BE0"/>
+  <!-- comet, on the near half of the orbit -->
+  <g transform="rotate(-22 512 512)">
+    <circle cx="193" cy="593.4" r="40" fill="#101319"/>
+    <circle cx="193" cy="593.4" r="24" fill="#F8FAFB"/>
+    <circle cx="193" cy="593.4" r="11" fill="#2F5BE0"/>
   </g>
 </svg>

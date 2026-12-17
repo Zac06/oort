@@ -156,7 +156,7 @@ export function Viewer() {
 
   // Restore each document's saved scroll point once its frames have laid out at its remembered zoom.
   useEffect(() => {
-    frames.current = {};
+    // Do not clear `frames` here: this effect runs after the frames attached their refs, and memoised frames do not re-attach.
     setRange([0, 3]);
     const el = scrollRef.current;
     if (!el) return;

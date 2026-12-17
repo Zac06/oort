@@ -125,10 +125,25 @@ fn transcribe_chunk(ctx: &WhisperContext, audio: &[f32], language: Option<&str>,
     Ok(if noise { String::new() } else { text })
 }
 
-fn capture(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(cpal::Stream, u32), String> {
-    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    let device = cpal::default_host().default_input_device().ok_or("No microphone was found")?;
-    let config = device.default_input_config().map_err(|e| format!("Could not open the microphone: {e}"))?;
+/// Keeps the microphone open; dropping it stops capturing.
+enum Capture {
+    Stream(#[allow(dead_code)] cpal::Stream), // held only to keep the microphone open
+    Process(std::process::Child),
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        if let Capture::Process(child) = self {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Opens one input device and starts streaming its mono samples into `shared`.
+fn open_device(device: &cpal::Device, shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
+    use cpal::traits::{DeviceTrait, StreamTrait};
+    let config = device.default_input_config().map_err(|e| e.to_string())?;
     let rate = config.sample_rate().0;
     let channels = config.channels().max(1) as usize;
     let format = config.sample_format();
@@ -155,17 +170,115 @@ fn capture(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(cpal::Stream, u32), String>
         cpal::SampleFormat::F32 => input!(f32, |s: f32| s),
         cpal::SampleFormat::I16 => input!(i16, |s: i16| s as f32 / 32768.0),
         cpal::SampleFormat::U16 => input!(u16, |s: u16| (s as f32 - 32768.0) / 32768.0),
-        other => return Err(format!("Unsupported microphone format: {other:?}")),
+        other => return Err(format!("unsupported sample format {other:?}")),
     }
-    .map_err(|e| format!("Could not open the microphone: {e}"))?;
-    stream.play().map_err(|e| format!("Could not start the microphone: {e}"))?;
-    Ok((stream, rate))
+    .map_err(|e| e.to_string())?;
+    stream.play().map_err(|e| e.to_string())?;
+    Ok((Capture::Stream(stream), rate))
+}
+
+/// Lower is tried first. Sound-server devices work when raw hardware is busy or ALSA has no "default" configured.
+fn device_rank(name: &str) -> u8 {
+    let name = name.to_lowercase();
+    if name.starts_with("pipewire") || name.starts_with("pulse") {
+        0
+    } else if name == "default" || name.starts_with("sysdefault") {
+        1
+    } else if name.starts_with("hw:") || name.starts_with("plughw:") {
+        3
+    } else {
+        2
+    }
+}
+
+/// Tries the default input device, then every other input device that opens. On Linux cpal reports an ALSA
+/// device called "default" even when none is configured, so the default alone is not enough.
+fn open_cpal(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let host = cpal::default_host();
+    let mut candidates: Vec<cpal::Device> = host.default_input_device().into_iter().collect();
+    if let Ok(devices) = host.input_devices() {
+        let mut rest: Vec<(u8, String, cpal::Device)> = devices
+            .map(|d| {
+                let name = d.name().unwrap_or_default();
+                (device_rank(&name), name, d)
+            })
+            .collect();
+        rest.sort_by_key(|(rank, _, _)| *rank);
+        let known: Vec<String> = candidates.iter().filter_map(|d| d.name().ok()).collect();
+        candidates.extend(rest.into_iter().filter(|(_, name, _)| !known.contains(name)).map(|(_, _, d)| d));
+    }
+    if candidates.is_empty() {
+        return Err("no input device was found".into());
+    }
+    let mut failures = Vec::new();
+    for device in &candidates {
+        match open_device(device, shared) {
+            Ok(found) => return Ok(found),
+            Err(e) => failures.push(format!("{}: {e}", device.name().unwrap_or_else(|_| "unnamed device".into()))),
+        }
+    }
+    failures.truncate(4);
+    Err(failures.join("; "))
+}
+
+/// Reads little-endian f32 samples from a capture program's stdout into `shared`.
+fn spawn_reader(mut command: std::process::Command, shared: &Arc<Mutex<Vec<f32>>>) -> Result<Capture, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    let mut out = child.stdout.take().ok_or("no output pipe")?;
+    let shared = shared.clone();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 6400];
+        let mut carry: Vec<u8> = Vec::new();
+        while let Ok(n) = out.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            carry.extend_from_slice(&buf[..n]);
+            let whole = carry.len() / 4 * 4;
+            let mut samples = shared.lock().unwrap();
+            samples.extend(carry[..whole].chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])));
+            drop(samples);
+            carry.drain(..whole);
+        }
+    });
+    // A capture tool that cannot reach the sound server exits straight away.
+    std::thread::sleep(Duration::from_millis(300));
+    if let Ok(Some(status)) = child.try_wait() {
+        return Err(format!("exited with {status}"));
+    }
+    Ok(Capture::Process(child))
+}
+
+/// PulseAudio and PipeWire (through pipewire-pulse) both serve `parec`, with 16 kHz mono resampling done by the server.
+#[cfg(target_os = "linux")]
+fn open_parec(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
+    let mut command = std::process::Command::new("parec");
+    command.args(["--format=float32le", "--rate=16000", "--channels=1", "--latency-msec=100"]);
+    spawn_reader(command, shared).map(|capture| (capture, RATE as u32)).map_err(|e| format!("parec: {e}"))
+}
+
+fn capture(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
+    let mut problems = Vec::new();
+    match open_cpal(shared) {
+        Ok(found) => return Ok(found),
+        Err(e) => problems.push(e),
+    }
+    #[cfg(target_os = "linux")]
+    match open_parec(shared) {
+        Ok(found) => return Ok(found),
+        Err(e) => problems.push(e),
+    }
+    let hint = if cfg!(target_os = "linux") { " Install pipewire-alsa (or pulseaudio-utils) so oort can reach your sound server, and check that a microphone is connected and not disabled." } else { "" };
+    Err(format!("Could not open the microphone ({}).{hint}", problems.join(" | ")))
 }
 
 fn session(app: &AppHandle, model_path: std::path::PathBuf, language: Option<String>, translate: bool, stop: &AtomicBool, ready: &Sender<Result<(), String>>) -> Result<(), String> {
     let ctx = WhisperContext::new_with_params(&model_path, WhisperContextParameters::default()).map_err(|e| format!("Could not load the model: {e}"))?;
     let shared = Arc::new(Mutex::new(Vec::<f32>::new()));
-    let (stream, rate) = capture(&shared)?;
+    let (capture, rate) = capture(&shared)?;
     let _ = ready.send(Ok(()));
     let language = language.filter(|l| !l.trim().is_empty() && l != "auto");
     let mut resampler = Resampler::new(rate);
@@ -200,7 +313,7 @@ fn session(app: &AppHandle, model_path: std::path::PathBuf, language: Option<Str
         resampler.process(&raw, &mut samples);
         drain(&mut samples, false);
     }
-    drop(stream);
+    drop(capture);
     let raw = std::mem::take(&mut *shared.lock().unwrap());
     resampler.process(&raw, &mut samples);
     drain(&mut samples, true);
@@ -250,6 +363,31 @@ mod tests {
         r.process(&vec![0.5; 4800], &mut out);
         assert!((out.len() as i64 - 3200).abs() <= 2, "got {}", out.len());
         assert!(out.iter().all(|s| (s - 0.5).abs() < 1e-6));
+    }
+
+    #[test]
+    fn reader_turns_a_capture_programs_bytes_into_samples() {
+        let shared = Arc::new(Mutex::new(Vec::new()));
+        // 1 second of silence as 16 kHz f32 samples, then the program ends.
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "head -c 64000 /dev/zero; sleep 1"]);
+        let capture = spawn_reader(command, &shared).expect("the program starts");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(shared.lock().unwrap().len(), 16_000);
+        drop(capture);
+    }
+
+    #[test]
+    fn a_program_that_exits_at_once_is_reported() {
+        let shared = Arc::new(Mutex::new(Vec::new()));
+        let command = std::process::Command::new("false");
+        assert!(spawn_reader(command, &shared).is_err());
+    }
+
+    #[test]
+    fn sound_server_devices_are_tried_before_raw_hardware() {
+        assert!(device_rank("pipewire") < device_rank("hw:CARD=PCH,DEV=0"));
+        assert!(device_rank("pulse") < device_rank("sysdefault:CARD=PCH"));
     }
 
     #[test]

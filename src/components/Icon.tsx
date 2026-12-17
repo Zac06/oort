@@ -92,13 +92,26 @@ export function Icon({ name, size = 18, style, className }: { name: IconName | s
   );
 }
 
+/** The app icon without its tile, so it sits on any background. Colours come from --mark-* (see styles.css). */
 export function OortMark({ size = 22 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true">
-      <ellipse cx="24" cy="24" rx="21" ry="9" fill="none" stroke="currentColor" strokeWidth="2.4" transform="rotate(-24 24 24)" opacity="0.5" />
-      <circle cx="24" cy="24" r="3.2" fill="currentColor" />
-      <path d="M12 13h13l7 7v15H12z" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" />
-      <path d="M25 13v7h7" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" />
+    <svg width={size} height={size} viewBox="128 128 768 768" aria-hidden="true">
+      <g transform="rotate(-22 512 512)" fill="none" stroke="var(--mark-ring)" strokeWidth="44">
+        <ellipse cx="512" cy="512" rx="372" ry="158" />
+      </g>
+      <rect x="336" y="278" width="352" height="468" rx="42" fill="var(--mark-page)" />
+      <g fill="var(--mark-ink)">
+        <rect x="398" y="389" width="228" height="30" rx="15" />
+        <rect x="398" y="461" width="172" height="30" rx="15" opacity="0.82" />
+        <rect x="398" y="533" width="228" height="30" rx="15" opacity="0.82" />
+        <rect x="398" y="605" width="118" height="30" rx="15" opacity="0.5" />
+      </g>
+      <g transform="rotate(-22 512 512)">
+        <path d="M 140 512 A 372 158 0 0 0 884 512" fill="none" stroke="var(--mark-ring)" strokeWidth="44" />
+        <circle cx="193" cy="593.4" r="40" fill="var(--mark-page)" />
+        <circle cx="193" cy="593.4" r="24" fill="#f8fafb" />
+        <circle cx="193" cy="593.4" r="11" fill="var(--mark-ring)" />
+      </g>
     </svg>
   );
 }
