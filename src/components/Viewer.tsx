@@ -273,6 +273,30 @@ export function Viewer() {
     };
   }, [presenting, tab?.id, zoomAround]);
 
+  // A touchpad pinch that the webview turned into page zoom arrives here (see lib/pinch.ts) as a zoom factor.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || presenting || !tab) return;
+    let x: number | null = null;
+    let y = 0;
+    const track = (e: PointerEvent) => {
+      x = e.clientX;
+      y = e.clientY;
+    };
+    const onPinch = (e: Event) => {
+      const current = zoomRatio(tab.id);
+      if (current === null) return;
+      const rect = el.getBoundingClientRect();
+      zoomAround(current * (e as CustomEvent<number>).detail, x ?? rect.left + rect.width / 2, x === null ? rect.top + rect.height / 2 : y);
+    };
+    el.addEventListener("pointermove", track);
+    window.addEventListener("oort:pinch", onPinch);
+    return () => {
+      el.removeEventListener("pointermove", track);
+      window.removeEventListener("oort:pinch", onPinch);
+    };
+  }, [presenting, tab?.id, zoomAround]);
+
   // Scroll to a page when navigation is requested from outside the scroll container.
   useEffect(() => {
     if (!nav || !tab || nav.tabId !== tab.id) return;

@@ -3,7 +3,7 @@ import type { Bookmark } from "../lib/types";
 import { docFor, useApp } from "../state/store";
 import { Icon } from "./Icon";
 
-const Thumb = memo(function Thumb({ tabId, pageIndex, size }: { tabId: string; pageIndex: number; size: { w: number; h: number } }) {
+const Thumb = memo(function Thumb({ tabId, pageIndex, size }: { tabId: string; pageIndex: number; size: { w: number; h: number; rot: number } }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const holderRef = useRef<HTMLDivElement>(null);
 
@@ -54,7 +54,7 @@ const Thumb = memo(function Thumb({ tabId, pageIndex, size }: { tabId: string; p
   }, [tabId, pageIndex]);
 
   return (
-    <div ref={holderRef} className="thumb-page" style={{ width: "100%", aspectRatio: `${size.w} / ${size.h}` }}>
+    <div ref={holderRef} className="thumb-page" style={{ width: "100%", aspectRatio: size.rot === 90 || size.rot === 270 ? `${size.h} / ${size.w}` : `${size.w} / ${size.h}` }}>
       <canvas ref={canvasRef} style={{ width: "100%", height: "100%" }} />
     </div>
   );

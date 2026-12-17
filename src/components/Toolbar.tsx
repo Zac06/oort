@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { LINE_HEIGHT, fitTextBox } from "../lib/annotations";
+import { newTextAnn } from "../lib/annotations";
 import { scaleForPage, zoomPercent } from "../lib/coords";
+import { startDictation, transcribeFileToTextBox } from "../lib/dictation";
 import { latexToSvg } from "../lib/latex";
 import { enterPresentation } from "../lib/present";
 import { printTab } from "../lib/print";
-import { uid } from "../lib/tauri";
-import { HIGHLIGHT_PALETTE, type Annotation, type ImageAnn, type PageSize, type TextAnn, type ToolMode } from "../lib/types";
+import { isTauri, uid } from "../lib/tauri";
+import { HIGHLIGHT_PALETTE, type Annotation, type ImageAnn, type PageSize, type ToolMode, type ZoomMode } from "../lib/types";
 import { activeTab, useApp } from "../state/store";
-import { zoomIn, zoomOut } from "../lib/zoom";
+import { zoomIn, zoomOut, zoomRatio, zoomTo } from "../lib/zoom";
 import { Dialog, ErrorLine } from "./Dialog";
 import { Icon } from "./Icon";
 import { rememberHighlight } from "./PropertiesBar";
-import { MODE_LABELS, cycleZoomMode } from "./StatusBar";
+import { MenuButton, type MenuItem } from "./MenuButton";
+import { MODE_LABELS } from "./StatusBar";
 
 function addAtCenter(make: (size: PageSize, pageIndex: number) => Annotation): void {
   const store = useApp.getState();
@@ -144,6 +146,7 @@ export function Toolbar() {
   const leftOpen = useApp((s) => s.ui.leftOpen);
   const rightPanel = useApp((s) => s.ui.rightPanel);
   const searchOpen = useApp((s) => s.ui.search.open);
+  const dictation = useApp((s) => s.ui.dictation);
   const setUi = useApp((s) => s.setUi);
   const toggleRightPanel = useApp((s) => s.toggleRightPanel);
   const signatures = useApp((s) => s.settings.signatures);
@@ -179,29 +182,7 @@ export function Toolbar() {
     useApp.getState().patchTab(tab.id, { tool: next, selectedId: next === "select" ? tab.selectedId : null });
   };
 
-  const addText = () => {
-    addAtCenter((size, pageIndex): TextAnn => {
-      const base: TextAnn = {
-        id: uid(),
-        type: "text",
-        page: pageIndex,
-        x: 0.14,
-        y: 0.16,
-        w: 0.42,
-        h: 0.05,
-        text: "",
-        font: "helvetica",
-        size: 14,
-        bold: false,
-        italic: false,
-        underline: false,
-        strike: false,
-        color: "#141922",
-      };
-      const h = (base.size * LINE_HEIGHT) / size.h;
-      return fitTextBox({ ...base, h: Math.max(h, base.h * 0.2) }, size.w, size.h);
-    });
-  };
+  const addText = () => addAtCenter((size, pageIndex) => newTextAnn(size, pageIndex));
 
   const placeSignature = (dataUrl: string) => {
     setSigMenu(null);
@@ -253,6 +234,21 @@ export function Toolbar() {
   const size = tab ? tab.pageSizes[tab.currentPage] ?? tab.pageSizes[0] : null;
   const percent = tab && size ? zoomPercent(scaleForPage(size, tab.zoomMode, tab.manualZoom, viewerSize)) : 100;
 
+  const ratio = tabId ? zoomRatio(tabId) : null;
+  const zoomItems: MenuItem[] = [
+    ...(["auto", "page-fit", "page-width", "actual"] as ZoomMode[]).map((mode): MenuItem => ({
+      label: MODE_LABELS[mode],
+      checked: tab?.zoomMode === mode,
+      onClick: () => tabId && useApp.getState().patchTab(tabId, { zoomMode: mode }),
+    })),
+    "separator",
+    ...[0.5, 0.75, 1.25, 1.5, 2, 3].map((r): MenuItem => ({
+      label: `${r * 100}%`,
+      checked: tab?.zoomMode === "manual" && ratio !== null && Math.abs(ratio - r) < 0.005,
+      onClick: () => tabId && zoomTo(tabId, r),
+    })),
+  ];
+
   return (
     <div className="toolbar" role="toolbar" aria-label="Main toolbar">
       <Btn icon="sidebar" title="Toggle pages panel" active={leftOpen} onClick={() => setUi({ leftOpen: !leftOpen })} />
@@ -280,6 +276,21 @@ export function Toolbar() {
       <div className="toolbar-group">
         <Btn icon="cursor" title="Select and edit" active={tool === "select"} disabled={!tab} onClick={() => setTool("select")} />
         <Btn icon="text" title="Add a text box" disabled={!tab} onClick={addText} />
+        {isTauri && (
+          <MenuButton
+            className="tool-btn"
+            title="Text box from speech"
+            disabled={!tab || dictation !== "off"}
+            items={[
+              { label: "Dictate with the microphone", icon: "mic", onClick: () => void startDictation() },
+              { label: "Transcribe an audio file…", icon: "audio", onClick: () => void transcribeFileToTextBox() },
+              "separator",
+              { label: "Speech settings…", icon: "settings", onClick: () => setUi({ settingsOpen: true, settingsSection: "speech" }) },
+            ]}
+          >
+            <Icon name="mic" size={17} />
+          </MenuButton>
+        )}
         <Btn icon="marker" title="Highlight selected text" active={tool === "highlight"} disabled={!tab} onClick={() => setTool(tool === "highlight" ? "select" : "highlight")} />
         {tool === "highlight" && (
           <div className="toolbar-group inline-palette" aria-label="Highlight colour">
@@ -380,15 +391,12 @@ export function Toolbar() {
 
       <div className="toolbar-sep" />
       <Btn icon="zoom-out" title="Zoom out (Ctrl+−)" disabled={!tab} onClick={() => tabId && zoomOut(tabId)} />
-      <button
-        className="zoom-readout"
-        title={`Zoom mode: ${tab ? MODE_LABELS[tab.zoomMode] : "none"}. Click to switch: auto, fit page, fit width, actual size, manual`}
-        disabled={!tab}
-        data-mode={tab?.zoomMode}
-        onClick={() => tabId && cycleZoomMode(tabId)}
-      >
-        {percent}%{tab && <span className="zoom-mode">{MODE_LABELS[tab.zoomMode]}</span>}
-      </button>
+      <MenuButton className="zoom-readout" title={`Zoom: ${tab ? MODE_LABELS[tab.zoomMode] : "none"}. Choose a mode or a size`} label="Zoom" disabled={!tab} items={zoomItems}>
+        <span data-mode={tab?.zoomMode} className="zoom-label">
+          {percent}%{tab && <span className="zoom-mode">{MODE_LABELS[tab.zoomMode]}</span>}
+          <Icon name="chevron-down" size={12} />
+        </span>
+      </MenuButton>
       <Btn icon="zoom-in" title="Zoom in (Ctrl+=)" disabled={!tab} onClick={() => tabId && zoomIn(tabId)} />
 
       <div className="toolbar-spacer" />

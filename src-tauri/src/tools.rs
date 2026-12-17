@@ -129,6 +129,12 @@ pub fn detect_tools() -> Vec<ToolStatus> {
     ]
 }
 
+/// Runs blocking work (child processes, PDF rewriting) off the main thread. A plain `fn` command runs on the
+/// main thread in Tauri, which freezes the window until the work ends.
+pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|e| format!("Background task failed: {e}"))?
+}
+
 fn output_of(mut cmd: Command) -> Result<std::process::Output, String> {
     cmd.output().map_err(|e| format!("{e}"))
 }
@@ -149,7 +155,11 @@ fn unique_dir(tag: &str) -> PathBuf {
 }
 
 #[tauri::command]
-pub fn office_convert(input_path: String, target: String) -> Result<Vec<u8>, String> {
+pub async fn office_convert(input_path: String, target: String) -> Result<tauri::ipc::Response, String> {
+    crate::tools::blocking(move || office_convert_sync(input_path, target)).await.map(tauri::ipc::Response::new)
+}
+
+fn office_convert_sync(input_path: String, target: String) -> Result<Vec<u8>, String> {
     let exe = libreoffice().ok_or("LibreOffice is not installed. Install it and reopen this tool.")?;
     if !["pdf", "docx", "pptx"].contains(&target.as_str()) {
         return Err("Unsupported output format".into());
@@ -186,7 +196,11 @@ pub fn office_convert(input_path: String, target: String) -> Result<Vec<u8>, Str
 }
 
 #[tauri::command]
-pub fn ocr_pages(png_paths: Vec<String>, lang: String, out_dir: String) -> Result<Vec<u8>, String> {
+pub async fn ocr_pages(png_paths: Vec<String>, lang: String, out_dir: String) -> Result<tauri::ipc::Response, String> {
+    crate::tools::blocking(move || ocr_pages_sync(png_paths, lang, out_dir)).await.map(tauri::ipc::Response::new)
+}
+
+fn ocr_pages_sync(png_paths: Vec<String>, lang: String, out_dir: String) -> Result<Vec<u8>, String> {
     let exe = tesseract().ok_or("Tesseract is not installed. Install it and reopen this tool.")?;
     if png_paths.is_empty() {
         return Err("No pages to recognize".into());
@@ -250,7 +264,11 @@ pub fn ocr_work_dir() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn webpage_to_pdf(url: String) -> Result<Vec<u8>, String> {
+pub async fn webpage_to_pdf(url: String) -> Result<tauri::ipc::Response, String> {
+    crate::tools::blocking(move || webpage_to_pdf_sync(url)).await.map(tauri::ipc::Response::new)
+}
+
+fn webpage_to_pdf_sync(url: String) -> Result<Vec<u8>, String> {
     let exe = browser().ok_or("No Chromium-based browser found. Install Chromium, Chrome or Edge and reopen this tool.")?;
     let parsed = url.trim();
     if !(parsed.starts_with("http://") || parsed.starts_with("https://")) {
@@ -274,7 +292,11 @@ pub fn webpage_to_pdf(url: String) -> Result<Vec<u8>, String> {
 }
 
 #[tauri::command]
-pub fn pdf_to_pdfa(path: String) -> Result<Vec<u8>, String> {
+pub async fn pdf_to_pdfa(path: String) -> Result<tauri::ipc::Response, String> {
+    crate::tools::blocking(move || pdf_to_pdfa_sync(path)).await.map(tauri::ipc::Response::new)
+}
+
+fn pdf_to_pdfa_sync(path: String) -> Result<Vec<u8>, String> {
     let exe = ghostscript().ok_or("Ghostscript is not installed. Install it and reopen this tool.")?;
     if !Path::new(&path).is_file() {
         return Err("The input file does not exist".into());
@@ -290,8 +312,7 @@ pub fn pdf_to_pdfa(path: String) -> Result<Vec<u8>, String> {
         .arg("-dPDFA=2")
         .arg("-dPDFACompatibilityPolicy=1")
         .arg("-sColorConversionStrategy=RGB")
-        .arg("-sOutputFile")
-        .arg(&out)
+        .arg(format!("-sOutputFile={}", out.display()))
         .arg(&path);
     let output = output_of(cmd).map_err(|e| format!("Could not start Ghostscript: {e}"))?;
     if !output.status.success() {

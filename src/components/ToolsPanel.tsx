@@ -28,18 +28,16 @@ import {
   pdfToPdfa,
   pdfUnlock,
   readImageFiles,
+  SPEECH_LANGS,
   transcribeAudio,
   toPlainText,
   toSrt,
   webpageToPdf,
-  whisperDelete,
-  whisperDownload,
-  whisperModels,
   type CensorRect,
-  type ModelInfo,
   type Segment,
   type ToolStatus,
 } from "../lib/tools";
+import { useSpeech } from "../state/speech";
 import { useApp } from "../state/store";
 import { Dialog, ErrorLine } from "./Dialog";
 import { Icon } from "./Icon";
@@ -136,9 +134,14 @@ function openFile(path: string) {
   void useApp.getState().openFromPath(path);
 }
 
+/** Success toast after saving a result; offers to open it when it is a PDF. */
+function toastDone(saved: string | null, message: string) {
+  const isPdf = !!saved && /\.pdf$/i.test(saved);
+  useApp.getState().toast(message, "success", isPdf ? { label: "Open", run: () => openFile(saved) } : undefined);
+}
+
 // ---------- Merge ----------
 function MergeDialog({ onClose }: { onClose: () => void }) {
-  const toast = useToast();
   const [paths, setPaths] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -162,7 +165,7 @@ function MergeDialog({ onClose }: { onClose: () => void }) {
     try {
       const bytes = await pdfMerge(paths);
       const saved = await saveBytes(siblingPath(paths[0], "_merged", "pdf"), bytes);
-      toast(saved ? `Merged into ${baseName(saved)}` : `Merged ${paths.length} files`, "success");
+      toastDone(saved, saved ? `Merged into ${baseName(saved)}` : `Merged ${paths.length} files`);
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -336,7 +339,6 @@ function SplitDialog({ onClose }: { onClose: () => void }) {
 
 // ---------- Extract ----------
 function ExtractDialog({ onClose }: { onClose: () => void }) {
-  const toast = useToast();
   const tab = useActiveTab();
   const [source, setSource] = useSource();
   const [pagesText, setPagesText] = useState("1");
@@ -367,7 +369,7 @@ function ExtractDialog({ onClose }: { onClose: () => void }) {
       }
       const name = base ? siblingPath(base, "_extract", "pdf") : `${tab ? stemName(tab.name) : "document"}_extract.pdf`;
       const saved = await saveBytes(name, bytes);
-      toast(saved ? `Saved ${baseName(saved)}` : `Extracted to ${baseName(name)}`, "success");
+      toastDone(saved, saved ? `Saved ${baseName(saved)}` : `Extracted to ${baseName(name)}`);
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -454,7 +456,6 @@ function PageThumb({ doc, pageNumber, rotation, width = 104 }: { doc: PDFDocumen
 }
 
 function OrganizeDialog({ onClose }: { onClose: () => void }) {
-  const toast = useToast();
   const [source, setSource] = useSource();
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [items, setItems] = useState<{ key: string; page: number; rot: number }[]>([]);
@@ -510,7 +511,7 @@ function OrganizeDialog({ onClose }: { onClose: () => void }) {
         items.map((it) => it.rot),
       );
       const saved = await saveBytes(siblingPath(source, "_edited", "pdf"), bytes);
-      toast(saved ? `Saved ${baseName(saved)}` : "Saved edited copy", "success");
+      toastDone(saved, saved ? `Saved ${baseName(saved)}` : "Saved edited copy");
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -580,7 +581,6 @@ function OrganizeDialog({ onClose }: { onClose: () => void }) {
 
 // ---------- Compress ----------
 function CompressDialog({ onClose }: { onClose: () => void }) {
-  const toast = useToast();
   const [source, setSource] = useSource();
   const [result, setResult] = useState<{ before: number; after: number } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -595,7 +595,7 @@ function CompressDialog({ onClose }: { onClose: () => void }) {
       const out = await pdfCompress(source);
       const saved = await saveBytes(siblingPath(source, "_compressed", "pdf"), out);
       setResult({ before: input.length, after: out.length });
-      toast(saved ? `Saved ${baseName(saved)}` : "Compressed copy ready", "success");
+      toastDone(saved, saved ? `Saved ${baseName(saved)}` : "Compressed copy ready");
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -640,7 +640,6 @@ function CompressDialog({ onClose }: { onClose: () => void }) {
 
 // ---------- Protect ----------
 function ProtectDialog({ onClose }: { onClose: () => void }) {
-  const toast = useToast();
   const [source, setSource] = useSource();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -657,7 +656,7 @@ function ProtectDialog({ onClose }: { onClose: () => void }) {
     try {
       const out = await pdfProtect(source, password, owner);
       const saved = await saveBytes(siblingPath(source, "_protected", "pdf"), out);
-      toast(saved ? `Saved ${baseName(saved)}` : "Protected copy ready", "success");
+      toastDone(saved, saved ? `Saved ${baseName(saved)}` : "Protected copy ready");
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -705,7 +704,6 @@ function ProtectDialog({ onClose }: { onClose: () => void }) {
 
 // ---------- Unlock ----------
 function UnlockDialog({ onClose }: { onClose: () => void }) {
-  const toast = useToast();
   const [source, setSource] = useSource();
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -718,7 +716,7 @@ function UnlockDialog({ onClose }: { onClose: () => void }) {
     try {
       const out = await pdfUnlock(source, password);
       const saved = await saveBytes(siblingPath(source, "_unlocked", "pdf"), out);
-      toast(saved ? `Saved ${baseName(saved)}` : "Unlocked copy ready", "success");
+      toastDone(saved, saved ? `Saved ${baseName(saved)}` : "Unlocked copy ready");
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -755,7 +753,6 @@ function UnlockDialog({ onClose }: { onClose: () => void }) {
 
 // ---------- Censor ----------
 function CensorDialog({ onClose }: { onClose: () => void }) {
-  const toast = useToast();
   const tab = useActiveTab();
   const [bytes, setBytes] = useState<Uint8Array | null>(tab?.bytes ?? null);
   const [name, setName] = useState(tab?.name ?? "document.pdf");
@@ -877,7 +874,7 @@ function CensorDialog({ onClose }: { onClose: () => void }) {
     try {
       const out = await censorPdf(bytes, rects);
       const saved = await saveBytes(`${stemName(name)}_censored.pdf`, out);
-      toast(saved ? `Saved ${baseName(saved)}` : `Censored ${baseName(name)}`, "success");
+      toastDone(saved, saved ? `Saved ${baseName(saved)}` : `Censored ${baseName(name)}`);
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -962,7 +959,6 @@ function CensorDialog({ onClose }: { onClose: () => void }) {
 
 // ---------- Office (both directions) ----------
 function OfficeDialog({ direction, onClose }: { direction: "to-office" | "to-pdf"; onClose: () => void }) {
-  const toast = useToast();
   const [target, setTarget] = useState<"docx" | "pptx">("docx");
   const [source, setSource] = useSource();
   const [busy, setBusy] = useState(false);
@@ -977,7 +973,7 @@ function OfficeDialog({ direction, onClose }: { direction: "to-office" | "to-pdf
       const out = await officeConvert(source, outFormat);
       const suffix = direction === "to-office" ? "" : "_converted";
       const saved = await saveBytes(siblingPath(source, suffix, outFormat), out);
-      toast(saved ? `Saved ${baseName(saved)}` : "Converted file ready", "success");
+      toastDone(saved, saved ? `Saved ${baseName(saved)}` : "Converted file ready");
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -1029,7 +1025,6 @@ function OfficeDialog({ direction, onClose }: { direction: "to-office" | "to-pdf
 
 // ---------- Images to PDF ----------
 function ImagesDialog({ onClose }: { onClose: () => void }) {
-  const toast = useToast();
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -1051,7 +1046,7 @@ function ImagesDialog({ onClose }: { onClose: () => void }) {
       const images = await readImageFiles(files);
       const bytes = await imagesToPdf(images);
       const saved = await saveBytes("images.pdf", bytes);
-      toast(saved ? `Saved ${baseName(saved)}` : "Images PDF downloaded", "success");
+      toastDone(saved, saved ? `Saved ${baseName(saved)}` : "Images PDF downloaded");
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -1125,7 +1120,6 @@ function ImagesDialog({ onClose }: { onClose: () => void }) {
 
 // ---------- OCR ----------
 function OcrDialog({ onClose }: { onClose: () => void }) {
-  const toast = useToast();
   const [source, setSource] = useSource();
   const [pagesText, setPagesText] = useState("");
   const [lang, setLang] = useState("eng");
@@ -1146,7 +1140,7 @@ function OcrDialog({ onClose }: { onClose: () => void }) {
       setProgress({ done: 0, total: pages.length });
       const out = await ocrDocument(doc, pages, lang, (done, total) => setProgress({ done, total }));
       const saved = await saveBytes(siblingPath(source, "_ocr", "pdf"), out);
-      toast(saved ? `Saved ${baseName(saved)}` : "Searchable copy ready", "success");
+      toastDone(saved, saved ? `Saved ${baseName(saved)}` : "Searchable copy ready");
       onClose();
     } catch (e) {
       const message = errorMessage(e);
@@ -1209,7 +1203,6 @@ function OcrDialog({ onClose }: { onClose: () => void }) {
 
 // ---------- Web page to PDF ----------
 function WebDialog({ onClose }: { onClose: () => void }) {
-  const toast = useToast();
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -1227,7 +1220,7 @@ function WebDialog({ onClose }: { onClose: () => void }) {
         // keep fallback name
       }
       const saved = await saveBytes(host, out);
-      toast(saved ? `Saved ${baseName(saved)}` : "Web page PDF downloaded", "success");
+      toastDone(saved, saved ? `Saved ${baseName(saved)}` : "Web page PDF downloaded");
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -1273,7 +1266,6 @@ function WebDialog({ onClose }: { onClose: () => void }) {
 
 // ---------- PDF/A ----------
 function PdfaDialog({ onClose }: { onClose: () => void }) {
-  const toast = useToast();
   const [source, setSource] = useSource();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -1285,7 +1277,7 @@ function PdfaDialog({ onClose }: { onClose: () => void }) {
     try {
       const out = await pdfToPdfa(source);
       const saved = await saveBytes(siblingPath(source, "_pdfa", "pdf"), out);
-      toast(saved ? `Saved ${baseName(saved)}` : "PDF/A copy ready", "success");
+      toastDone(saved, saved ? `Saved ${baseName(saved)}` : "PDF/A copy ready");
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -1318,90 +1310,37 @@ function PdfaDialog({ onClose }: { onClose: () => void }) {
 }
 
 // ---------- Transcribe ----------
-const AUDIO_LANGS = [
-  ["auto", "Detect language"],
-  ["en", "English"],
-  ["it", "Italian"],
-  ["de", "German"],
-  ["fr", "French"],
-  ["es", "Spanish"],
-  ["pt", "Portuguese"],
-  ["nl", "Dutch"],
-  ["ru", "Russian"],
-  ["pl", "Polish"],
-  ["uk", "Ukrainian"],
-  ["tr", "Turkish"],
-  ["ar", "Arabic"],
-  ["hi", "Hindi"],
-  ["ja", "Japanese"],
-  ["zh", "Chinese"],
-  ["ko", "Korean"],
-] as const;
-
 function TranscribeDialog({ onClose }: { onClose: () => void }) {
   const toast = useToast();
-  const [models, setModels] = useState<ModelInfo[]>([]);
-  const [modelId, setModelId] = useState("base-q5_1");
-  const [downloading, setDownloading] = useState<string | null>(null);
+  const speech = useApp((s) => s.settings.speech);
+  const models = useSpeech((s) => s.models);
   const [audio, setAudio] = useState<string | null>(null);
-  const [lang, setLang] = useState("auto");
-  const [translate, setTranslate] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [segments, setSegments] = useState<Segment[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const refresh = async () => {
-    try {
-      const list = await whisperModels();
-      setModels(list);
-      setModelId((current) => {
-        const found = list.find((m) => m.id === current && m.downloaded);
-        return found ? current : list.find((m) => m.downloaded)?.id ?? current;
-      });
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
-
   useEffect(() => {
-    void refresh();
+    void useSpeech.getState().refresh();
   }, []);
 
-  const download = async (id: string) => {
-    setDownloading(id);
-    setError("");
-    try {
-      await whisperDownload(id);
-      await refresh();
-      setModelId(id);
-      toast("Model downloaded", "success");
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setDownloading(null);
-    }
-  };
+  const model = models.find((m) => m.id === speech.model && m.downloaded);
+  const language = SPEECH_LANGS.find(([value]) => value === speech.language)?.[1] ?? speech.language;
 
-  const remove = async (id: string) => {
-    try {
-      await whisperDelete(id);
-      await refresh();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
+  const openSettings = () => {
+    onClose();
+    useApp.getState().setUi({ settingsOpen: true, settingsSection: "speech" });
   };
 
   const run = async () => {
     if (!audio) return setError("Choose an audio or video file.");
-    const model = models.find((m) => m.id === modelId && m.downloaded);
-    if (!model) return setError("Download a model first.");
+    if (!model) return setError("Download a speech model in Settings first.");
     setBusy(true);
     setError("");
     setSegments(null);
     setProgress(0);
     try {
-      const result = await transcribeAudio(modelId, audio, lang, translate, (p) => setProgress(p));
+      const result = await transcribeAudio(model.id, audio, speech.language, speech.translate, (p) => setProgress(p));
       setSegments(result);
       if (result.length === 0) toast("No speech was recognised in this file.", "info");
       else toast(`Transcribed ${result.length} segments`, "success");
@@ -1418,15 +1357,13 @@ function TranscribeDialog({ onClose }: { onClose: () => void }) {
     const bytes = new TextEncoder().encode(text);
     const base = audio ? stemName(audio) : "transcript";
     const saved = await saveBytes(`${base}.${kind}`, bytes);
-    toast(saved ? `Saved ${baseName(saved)}` : `Downloaded ${base}.${kind}`, "success");
+    toastDone(saved, saved ? `Saved ${baseName(saved)}` : `Downloaded ${base}.${kind}`);
   };
-
-  const selectedDownloaded = models.some((m) => m.id === modelId && m.downloaded);
 
   return (
     <Dialog
       title="Transcribe audio"
-      subtitle="Runs Whisper locally on your CPU. Audio stays on this computer; models are one-time downloads from Hugging Face."
+      subtitle="Runs Whisper locally on your CPU. Audio stays on this computer."
       size="wide"
       onClose={onClose}
       footer={
@@ -1434,7 +1371,7 @@ function TranscribeDialog({ onClose }: { onClose: () => void }) {
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn primary" disabled={busy || !audio || !selectedDownloaded} onClick={() => void run()}>
+          <button className="btn primary" disabled={busy || !audio || !model} onClick={() => void run()}>
             {busy ? (progress !== null ? `Transcribing ${Math.round(progress)}%` : "Transcribing…") : "Transcribe"}
           </button>
         </>
@@ -1456,67 +1393,20 @@ function TranscribeDialog({ onClose }: { onClose: () => void }) {
         </div>
       </div>
 
-      <div className="setting" style={{ gap: 8 }}>
-        <span className="setting-title" style={{ fontSize: 12.5, fontWeight: 600 }}>
-          Model
+      <div className="form-row" style={{ alignItems: "center" }}>
+        <span className="grow">
+          {model ? (
+            <>
+              <strong>{model.name}</strong> · {language}
+              {speech.translate ? " · translated to English" : ""}
+            </>
+          ) : (
+            "No speech model downloaded yet."
+          )}
         </span>
-        <div className="status-list">
-          {models.length === 0 && <div className="status-row">Could not read the model folder.</div>}
-          {models.map((m) => (
-            <label className="status-row" key={m.id} style={{ cursor: m.downloaded ? "pointer" : "default" }}>
-              <input type="radio" name="whisper-model" checked={modelId === m.id && m.downloaded} disabled={!m.downloaded} onChange={() => setModelId(m.id)} />
-              <span className="status-name">{m.name}</span>
-              <span className="status-detail">{m.size_mb} MB</span>
-              {m.downloaded ? (
-                <>
-                  <span className="chip ok">
-                    <Icon name="check" size={12} /> Ready
-                  </span>
-                  <button
-                    className="icon-btn"
-                    aria-label={`Delete ${m.name} model`}
-                    title="Delete downloaded model"
-                    disabled={downloading !== null || busy}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      void remove(m.id);
-                    }}
-                  >
-                    <Icon name="trash" size={15} />
-                  </button>
-                </>
-              ) : (
-                <button
-                  className="btn small"
-                  disabled={downloading !== null || busy}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    void download(m.id);
-                  }}
-                >
-                  {downloading === m.id ? "Downloading…" : "Download"}
-                </button>
-              )}
-            </label>
-          ))}
-        </div>
-        {downloading && <span className="hint">Downloading ggml-{downloading}.bin from Hugging Face…</span>}
-      </div>
-
-      <div className="form-row">
-        <label className="field-label" style={{ width: 190 }}>
-          Spoken language
-          <select value={lang} onChange={(e) => setLang(e.target.value)}>
-            {AUDIO_LANGS.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="check" style={{ paddingBottom: 7 }}>
-          <input type="checkbox" checked={translate} onChange={(e) => setTranslate(e.target.checked)} /> Translate to English
-        </label>
+        <button className="btn small" onClick={openSettings}>
+          {model ? "Change in Settings" : "Set up in Settings"}
+        </button>
       </div>
 
       {progress !== null && (

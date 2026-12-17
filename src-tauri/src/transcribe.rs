@@ -1,7 +1,10 @@
 use futures_util::StreamExt;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
@@ -11,8 +14,17 @@ pub struct ModelInfo {
     name: String,
     size_mb: u32,
     downloaded: bool,
+    /// Bytes already on disk from an unfinished download; the next download resumes from here.
+    partial: u64,
+    /// True while a download is running, so a reopened dialog can pick it up again.
+    downloading: bool,
     path: String,
 }
+
+/// Cancel flags of the downloads in flight, keyed by model id.
+static DOWNLOADS: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(crate) const CANCELLED: &str = "cancelled";
 
 // whisper.cpp GGML models hosted by ggerganov on Hugging Face.
 const MODELS: &[(&str, &str, u32)] = &[
@@ -44,18 +56,29 @@ fn model_name(id: &str) -> Result<&'static str, String> {
         .ok_or_else(|| format!("Unknown model: {id}"))
 }
 
+/// Path of a downloaded model, or a message telling the user to download it.
+pub(crate) fn model_file(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+    let name = model_name(id)?;
+    let path = models_dir(app)?.join(format!("ggml-{id}.bin"));
+    if path.is_file() { Ok(path) } else { Err(format!("Download the {name} model in Settings > Speech first")) }
+}
+
 #[tauri::command]
 pub fn whisper_models(app: AppHandle) -> Result<Vec<ModelInfo>, String> {
     let dir = models_dir(&app)?;
+    let active = DOWNLOADS.lock().unwrap();
     Ok(MODELS
         .iter()
         .map(|(id, name, size)| {
             let path = dir.join(format!("ggml-{id}.bin"));
+            let part = dir.join(format!("ggml-{id}.bin.part"));
             ModelInfo {
                 id: id.to_string(),
                 name: name.to_string(),
                 size_mb: *size,
                 downloaded: path.is_file(),
+                partial: std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0),
+                downloading: active.contains_key(*id),
                 path: path.to_string_lossy().into_owned(),
             }
         })
@@ -64,39 +87,86 @@ pub fn whisper_models(app: AppHandle) -> Result<Vec<ModelInfo>, String> {
 
 #[tauri::command]
 pub async fn whisper_download(app: AppHandle, id: String) -> Result<(), String> {
-    let name = model_name(&id)?;
-    let dir = models_dir(&app)?;
+    model_name(&id)?;
+    let cancel = {
+        let mut active = DOWNLOADS.lock().unwrap();
+        if active.contains_key(&id) {
+            return Err("This model is already downloading".into());
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        active.insert(id.clone(), flag.clone());
+        flag
+    };
+    let result = download_model(&app, &id, &cancel).await;
+    DOWNLOADS.lock().unwrap().remove(&id);
+    result
+}
+
+/// Stops a running download. The partial file is kept so the download can resume later.
+#[tauri::command]
+pub fn whisper_cancel_download(id: String) {
+    if let Some(flag) = DOWNLOADS.lock().unwrap().get(&id) {
+        flag.store(true, Ordering::Relaxed);
+    }
+}
+
+async fn download_model(app: &AppHandle, id: &str, cancel: &AtomicBool) -> Result<(), String> {
+    use std::io::Write;
+    let name = model_name(id)?;
+    let dir = models_dir(app)?;
     let path = dir.join(format!("ggml-{id}.bin"));
     if path.is_file() {
         return Ok(());
     }
     let part = dir.join(format!("ggml-{id}.bin.part"));
-    let response = reqwest::get(&model_url(&id))
-        .await
-        .map_err(|e| format!("Could not reach Hugging Face: {e}"))?;
-    if !response.status().is_success() {
-        return Err(format!("Hugging Face returned {} for {name}", response.status()));
+    let existing = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    let mut request = reqwest::Client::new().get(model_url(id));
+    if existing > 0 {
+        request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
     }
-    let total = response.content_length().unwrap_or(0);
-    let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    let response = request.send().await.map_err(|e| format!("Could not reach Hugging Face: {e}"))?;
+    let status = response.status();
+    if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        let _ = std::fs::remove_file(&part);
+        return Err("The partial download was out of date and has been discarded. Start the download again.".into());
+    }
+    if !status.is_success() {
+        return Err(format!("Hugging Face returned {status} for {name}"));
+    }
+    // 206 continues the partial file; a plain 200 means the server ignored the range, so start over.
+    let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT;
+    let mut downloaded = if resumed { existing } else { 0 };
+    let total = downloaded + response.content_length().unwrap_or(0);
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(resumed)
+        .truncate(!resumed)
+        .open(&part)
+        .map_err(|e| e.to_string())?;
+    let progress = |downloaded: u64| {
+        let _ = app.emit("model-progress", serde_json::json!({ "id": id, "downloaded": downloaded, "total": total }));
+    };
+    progress(downloaded);
     let mut stream = response.bytes_stream();
-    let mut downloaded: u64 = 0;
-    let mut last_emit: u64 = 0;
+    let mut last_emit = downloaded;
     while let Some(chunk) = stream.next().await {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
         let chunk = chunk.map_err(|e| format!("Download interrupted: {e}"))?;
-        use std::io::Write;
         file.write_all(&chunk).map_err(|e| e.to_string())?;
         downloaded += chunk.len() as u64;
-        if downloaded - last_emit > 512 * 1024 {
+        if downloaded - last_emit > 256 * 1024 {
             last_emit = downloaded;
-            let _ = app.emit(
-                "model-progress",
-                serde_json::json!({ "id": id, "downloaded": downloaded, "total": total }),
-            );
+            progress(downloaded);
         }
     }
     drop(file);
-    let _ = app.emit("model-progress", serde_json::json!({ "id": id, "downloaded": downloaded, "total": total }));
+    if total > 0 && downloaded != total {
+        return Err("Download ended early. Start it again to resume.".into());
+    }
+    progress(downloaded);
     std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -104,9 +174,16 @@ pub async fn whisper_download(app: AppHandle, id: String) -> Result<(), String> 
 #[tauri::command]
 pub fn whisper_delete(app: AppHandle, id: String) -> Result<(), String> {
     model_name(&id)?;
-    let path = models_dir(&app)?.join(format!("ggml-{id}.bin"));
-    if path.exists() {
-        std::fs::remove_file(path).map_err(|e| e.to_string())?;
+    if DOWNLOADS.lock().unwrap().contains_key(&id) {
+        return Err("Cancel the download first".into());
+    }
+    let dir = models_dir(&app)?;
+    // Removes the finished model and any partial download of it.
+    for file in [format!("ggml-{id}.bin"), format!("ggml-{id}.bin.part")] {
+        let path = dir.join(file);
+        if path.exists() {
+            std::fs::remove_file(path).map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
@@ -198,11 +275,7 @@ pub async fn transcribe(
     language: Option<String>,
     translate: bool,
 ) -> Result<Vec<Segment>, String> {
-    let name = model_name(&model_id)?;
-    let model_path = models_dir(&app)?.join(format!("ggml-{model_id}.bin"));
-    if !model_path.is_file() {
-        return Err(format!("Download the {name} model before transcribing"));
-    }
+    let model_path = model_file(&app, &model_id)?;
     let audio = decode_audio(&audio_path)?;
     let language = language.filter(|l| !l.trim().is_empty() && l != "auto");
     tauri::async_runtime::spawn_blocking(move || {

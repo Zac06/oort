@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ChatPanel } from "./components/ChatPanel";
+import { DictationBar } from "./components/DictationBar";
 import { PasswordPrompt } from "./components/PasswordPrompt";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar } from "./components/Sidebar";
@@ -12,11 +13,12 @@ import { UpdateChecker } from "./components/UpdateChecker";
 import { Viewer } from "./components/Viewer";
 import { loadDemoIfRequested } from "./demo";
 import { enterPresentation, exitPresentation } from "./lib/present";
+import { installPinchGuard } from "./lib/pinch";
 import { printTab } from "./lib/print";
 import { isTauri, startupFiles } from "./lib/tauri";
 import { PANEL_LIMITS } from "./lib/types";
 import { zoomIn, zoomOut, zoomReset } from "./lib/zoom";
-import { activeTab, openBrowserFile, openWithDialog, useApp } from "./state/store";
+import { activeTab, openBrowserFile, openWithDialog, reopenClosedTab, stepTab, useApp } from "./state/store";
 
 let startupHandled = false;
 
@@ -230,6 +232,8 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => installPinchGuard(), []);
+
   // Leaving browser fullscreen (Esc or system gesture) also leaves presentation mode.
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -286,6 +290,16 @@ export default function App() {
         if (!mod) return;
       }
 
+      if (e.ctrlKey && e.key === "Tab") {
+        e.preventDefault();
+        stepTab(e.shiftKey ? -1 : 1);
+        return;
+      }
+      if (mod && e.shiftKey && key === "t") {
+        e.preventDefault();
+        void reopenClosedTab();
+        return;
+      }
       if (e.key === "F5") {
         e.preventDefault();
         void enterPresentation();
@@ -401,6 +415,7 @@ export default function App() {
       </div>
       <StatusBar />
       {presentation && <div className={`present-hint${hintVisible ? " show" : ""}`}>← → or click a side · right-click back · Esc to exit</div>}
+      <DictationBar />
       <SettingsDialog />
       <PasswordPrompt />
       <Toasts />

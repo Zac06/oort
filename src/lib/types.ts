@@ -106,6 +106,12 @@ export interface RecentFile {
   name: string;
 }
 
+export interface SpeechSettings {
+  model: string;
+  language: string;
+  translate: boolean;
+}
+
 export interface Settings {
   theme: ThemeMode;
   accent: string;
@@ -116,6 +122,7 @@ export interface Settings {
   highlightLast: string;
   highlightRecent: string[];
   recentFiles: RecentFile[];
+  speech: SpeechSettings;
   inkColor: string;
   inkWidth: number;
   signatures: SavedSignature[];
@@ -172,6 +179,7 @@ export const DEFAULT_SETTINGS: Settings = {
   highlightLast: "#FFE066",
   highlightRecent: [],
   recentFiles: [],
+  speech: { model: "base-q5_1", language: "auto", translate: false },
   inkColor: "#1B1F26",
   inkWidth: 2,
   signatures: [],

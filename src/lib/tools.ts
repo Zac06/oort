@@ -26,6 +26,9 @@ export interface ModelInfo {
   name: string;
   size_mb: number;
   downloaded: boolean;
+  /** Bytes of an unfinished download kept on disk; the next download resumes from them. */
+  partial: number;
+  downloading: boolean;
   path: string;
 }
 
@@ -105,6 +108,9 @@ export async function whisperModels(): Promise<ModelInfo[]> {
 export async function whisperDownload(id: string): Promise<void> {
   requireDesktop();
   await invoke("whisper_download", { id });
+}
+export async function whisperCancelDownload(id: string): Promise<void> {
+  await invoke("whisper_cancel_download", { id });
 }
 export async function whisperDelete(id: string): Promise<void> {
   requireDesktop();
@@ -297,3 +303,23 @@ export async function readImageFiles(files: File[]): Promise<PickedImage[]> {
 export async function fileBytesFromPath(path: string): Promise<Uint8Array> {
   return readBytes(path);
 }
+
+export const SPEECH_LANGS = [
+  ["auto", "Detect language"],
+  ["en", "English"],
+  ["it", "Italian"],
+  ["de", "German"],
+  ["fr", "French"],
+  ["es", "Spanish"],
+  ["pt", "Portuguese"],
+  ["nl", "Dutch"],
+  ["ru", "Russian"],
+  ["pl", "Polish"],
+  ["uk", "Ukrainian"],
+  ["tr", "Turkish"],
+  ["ar", "Arabic"],
+  ["hi", "Hindi"],
+  ["ja", "Japanese"],
+  ["zh", "Chinese"],
+  ["ko", "Korean"],
+] as const;

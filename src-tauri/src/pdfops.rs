@@ -102,7 +102,11 @@ fn assemble(src: &Document, order: &[u32], rotations: &[i32]) -> Result<Document
 }
 
 #[tauri::command]
-pub fn pdf_merge(paths: Vec<String>) -> Result<Vec<u8>, String> {
+pub async fn pdf_merge(paths: Vec<String>) -> Result<tauri::ipc::Response, String> {
+    crate::tools::blocking(move || pdf_merge_sync(paths)).await.map(tauri::ipc::Response::new)
+}
+
+fn pdf_merge_sync(paths: Vec<String>) -> Result<Vec<u8>, String> {
     if paths.is_empty() {
         return Err("Choose at least one PDF to merge".into());
     }
@@ -136,7 +140,11 @@ pub fn pdf_merge(paths: Vec<String>) -> Result<Vec<u8>, String> {
 }
 
 #[tauri::command]
-pub fn pdf_extract(path: String, pages: Vec<u32>) -> Result<Vec<u8>, String> {
+pub async fn pdf_extract(path: String, pages: Vec<u32>) -> Result<tauri::ipc::Response, String> {
+    crate::tools::blocking(move || pdf_extract_sync(path, pages)).await.map(tauri::ipc::Response::new)
+}
+
+fn pdf_extract_sync(path: String, pages: Vec<u32>) -> Result<Vec<u8>, String> {
     if pages.is_empty() {
         return Err("Select at least one page".into());
     }
@@ -162,7 +170,11 @@ fn range_label(pages: &[u32]) -> String {
 }
 
 #[tauri::command]
-pub fn pdf_split(path: String, groups: Vec<Vec<u32>>, out_dir: String) -> Result<Vec<String>, String> {
+pub async fn pdf_split(path: String, groups: Vec<Vec<u32>>, out_dir: String) -> Result<Vec<String>, String> {
+    crate::tools::blocking(move || pdf_split_sync(path, groups, out_dir)).await
+}
+
+fn pdf_split_sync(path: String, groups: Vec<Vec<u32>>, out_dir: String) -> Result<Vec<String>, String> {
     if groups.is_empty() {
         return Err("No page groups to write".into());
     }
@@ -191,7 +203,11 @@ pub fn pdf_split(path: String, groups: Vec<Vec<u32>>, out_dir: String) -> Result
 }
 
 #[tauri::command]
-pub fn pdf_edit(path: String, order: Vec<u32>, rotations: Vec<i32>) -> Result<Vec<u8>, String> {
+pub async fn pdf_edit(path: String, order: Vec<u32>, rotations: Vec<i32>) -> Result<tauri::ipc::Response, String> {
+    crate::tools::blocking(move || pdf_edit_sync(path, order, rotations)).await.map(tauri::ipc::Response::new)
+}
+
+fn pdf_edit_sync(path: String, order: Vec<u32>, rotations: Vec<i32>) -> Result<Vec<u8>, String> {
     if order.is_empty() {
         return Err("The document needs at least one page".into());
     }
@@ -201,7 +217,11 @@ pub fn pdf_edit(path: String, order: Vec<u32>, rotations: Vec<i32>) -> Result<Ve
 }
 
 #[tauri::command]
-pub fn pdf_compress(path: String) -> Result<Vec<u8>, String> {
+pub async fn pdf_compress(path: String) -> Result<tauri::ipc::Response, String> {
+    crate::tools::blocking(move || pdf_compress_sync(path)).await.map(tauri::ipc::Response::new)
+}
+
+fn pdf_compress_sync(path: String) -> Result<Vec<u8>, String> {
     let mut doc = load(&path)?;
     doc.decompress();
     doc.prune_objects();
@@ -242,7 +262,11 @@ fn ensure_file_id(doc: &mut Document) {
 }
 
 #[tauri::command]
-pub fn pdf_protect(path: String, user_password: String, owner_password: String) -> Result<Vec<u8>, String> {
+pub async fn pdf_protect(path: String, user_password: String, owner_password: String) -> Result<tauri::ipc::Response, String> {
+    crate::tools::blocking(move || pdf_protect_sync(path, user_password, owner_password)).await.map(tauri::ipc::Response::new)
+}
+
+fn pdf_protect_sync(path: String, user_password: String, owner_password: String) -> Result<Vec<u8>, String> {
     if user_password.is_empty() {
         return Err("Enter a password to open the document".into());
     }
@@ -267,7 +291,11 @@ pub fn pdf_protect(path: String, user_password: String, owner_password: String) 
 }
 
 #[tauri::command]
-pub fn pdf_unlock(path: String, password: String) -> Result<Vec<u8>, String> {
+pub async fn pdf_unlock(path: String, password: String) -> Result<tauri::ipc::Response, String> {
+    crate::tools::blocking(move || pdf_unlock_sync(path, password)).await.map(tauri::ipc::Response::new)
+}
+
+fn pdf_unlock_sync(path: String, password: String) -> Result<Vec<u8>, String> {
     // lopdf only decrypts objects while loading with the password; decrypting an already loaded document has nothing to work on.
     match Document::load_with_options(&path, LoadOptions::with_password(&password)) {
         Ok(mut doc) => {
@@ -314,17 +342,17 @@ mod tests {
     #[test]
     fn extract_reorders_pages_and_rotates() {
         let path = temp("extract");
-        let bytes = pdf_extract(path.clone(), vec![3, 1]).unwrap();
+        let bytes = pdf_extract_sync(path.clone(), vec![3, 1]).unwrap();
         let doc = Document::load_mem(&bytes).unwrap();
         let pages = doc.get_pages();
         assert_eq!(pages.len(), 2);
-        let mut out = pdf_edit(path.clone(), vec![1, 2, 3], vec![90, 0, 0]).unwrap();
+        let mut out = pdf_edit_sync(path.clone(), vec![1, 2, 3], vec![90, 0, 0]).unwrap();
         let edited = Document::load_mem(&out).unwrap();
         let first = edited.get_pages()[&1];
         let rotate = edited.get_object(first).unwrap().as_dict().unwrap().get(b"Rotate").unwrap().as_i64().unwrap();
         assert_eq!(rotate, 90);
         // Saving the edited doc through assemble again still yields the rotated page.
-        let again = pdf_extract(path, vec![1]).unwrap();
+        let again = pdf_extract_sync(path, vec![1]).unwrap();
         out = again;
         assert_eq!(Document::load_mem(&out).unwrap().get_pages().len(), 1);
     }
@@ -332,17 +360,17 @@ mod tests {
     #[test]
     fn merge_concatenates_and_protect_roundtrips() {
         let path = temp("merge");
-        let merged = pdf_merge(vec![path.clone(), path.clone()]).unwrap();
+        let merged = pdf_merge_sync(vec![path.clone(), path.clone()]).unwrap();
         assert_eq!(Document::load_mem(&merged).unwrap().get_pages().len(), 6);
 
-        let locked = pdf_protect(path.clone(), "open-sesame".into(), "boss".into()).unwrap();
+        let locked = pdf_protect_sync(path.clone(), "open-sesame".into(), "boss".into()).unwrap();
         let doc = Document::load_mem(&locked).unwrap();
         assert!(doc.is_encrypted());
         let dir = std::env::temp_dir();
         std::fs::write(dir.join("oort-test-locked.pdf"), &locked).unwrap();
         let locked_path = dir.join("oort-test-locked.pdf").to_string_lossy().into_owned();
-        assert!(pdf_unlock(locked_path.clone(), "wrong".into()).is_err());
-        let unlocked = pdf_unlock(locked_path, "open-sesame".into()).unwrap();
+        assert!(pdf_unlock_sync(locked_path.clone(), "wrong".into()).is_err());
+        let unlocked = pdf_unlock_sync(locked_path, "open-sesame".into()).unwrap();
         assert!(!Document::load_mem(&unlocked).unwrap().is_encrypted());
         assert_eq!(Document::load_mem(&unlocked).unwrap().get_pages().len(), 3);
     }
@@ -351,7 +379,7 @@ mod tests {
     fn split_writes_one_file_per_group() {
         let path = temp("split");
         let dir = std::env::temp_dir().join(format!("oort-test-split-{}", std::process::id()));
-        let files = pdf_split(path, vec![vec![1], vec![2, 3]], dir.to_string_lossy().into_owned()).unwrap();
+        let files = pdf_split_sync(path, vec![vec![1], vec![2, 3]], dir.to_string_lossy().into_owned()).unwrap();
         assert_eq!(files.len(), 2);
         assert_eq!(Document::load(&files[1]).unwrap().get_pages().len(), 2);
         let _ = std::fs::remove_dir_all(&dir);

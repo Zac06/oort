@@ -14,7 +14,7 @@ Built with Tauri v2, React and TypeScript. The landing page lives in [`docs/`](d
 - **Editing** — select, move, resize, edit and delete annotations, with per-tab undo / redo. Annotations are stored in normalised page coordinates, stay attached through zoom and rotation, and are burned cleanly into saved PDFs and print output.
 - **Saving and printing** — save changes into the original PDF or save a copy; print with annotations.
 - **Presentation mode** — `F5` shows one page at a time at full page fit; arrow keys, `PageUp`/`PageDown`, `Home`/`End`, clicking the left or right side of the page, right-clicking to go back, and `Esc` drive it.
-- **Tools** — merge, split, extract, reorder and rotate pages, compress, password-protect (AES-128), remove passwords, censor regions, convert PDF ↔ Word/PowerPoint/OpenDocument, images → PDF, OCR scanned PDFs, web page → PDF, PDF/A archival copies and audio transcription.
+- **Tools** — merge, split, extract, reorder and rotate pages, compress, password-protect (AES-128), remove passwords, censor regions, convert PDF ↔ Word/PowerPoint/OpenDocument, images → PDF, OCR scanned PDFs, web page → PDF, PDF/A archival copies and audio transcription. A microphone button next to the text box tool dictates (live) or transcribes an audio file into a text box; the Whisper model and language are chosen in Settings > Speech.
 - **AI assistant** — chat about the open document from the right-hand panel. Use an OpenAI-compatible API (OpenAI, OpenRouter, Ollama, LM Studio…), Anthropic, or a local CLI backend. Attach ticked documents as context, attach files, and keep history between sessions. Replies render Markdown: bold, italic, headings, lists, inline and fenced code blocks, and LaTeX math blocks.
 - **Updates** — checks GitHub Releases for newer signed builds, downloads and verifies the signature, then installs and restarts.
 - **Runs in a browser for development** — when not inside Tauri, the UI falls back to `<input type="file">`, localStorage and blob downloads; desktop-only tools explain that they need the desktop app.
@@ -31,7 +31,7 @@ Build from source:
 - Node.js 20 or newer and npm
 - [Tauri v2 system prerequisites](https://tauri.app/start/prerequisites/) for your platform
 - CMake and Clang (needed to compile `whisper-rs` / whisper.cpp)
-  - Debian/Ubuntu: `sudo apt install cmake clang libclang-dev build-essential curl wget file libssl-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf libxdo-dev libayatana-appindicator3-dev`
+  - Debian/Ubuntu: `sudo apt install cmake clang libclang-dev build-essential curl wget file libssl-dev libasound2-dev libwebkit2gtk-4.1-dev librsvg2-dev patchelf libxdo-dev libayatana-appindicator3-dev`
   - macOS: `xcode-select --install` plus `brew install cmake`
   - Windows: Visual Studio Build Tools with the C++ workload, plus CMake and LLVM/Clang
 
@@ -89,6 +89,8 @@ API keys and CLI settings are stored locally in the app's data directory, never 
 | Save | `Ctrl/Cmd+S` |
 | Save as | `Ctrl/Cmd+Shift+S` |
 | Close tab | `Ctrl/Cmd+W` |
+| Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Reopen closed tab | `Ctrl/Cmd+Shift+T` |
 | Print | `Ctrl/Cmd+P` |
 | Undo / redo | `Ctrl/Cmd+Z` / `Ctrl/Cmd+Y` (or `Ctrl/Cmd+Shift+Z`) |
 | Zoom in / out / reset | `Ctrl/Cmd+=` / `Ctrl/Cmd+-` / `Ctrl/Cmd+0` |
@@ -153,7 +155,8 @@ src/
 src-tauri/
   src/pdfops.rs               merge, extract, split, edit (reorder/rotate), compress, protect, unlock
   src/tools.rs                external tool detection, LibreOffice, Tesseract, Chromium, Ghostscript
-  src/transcribe.rs           whisper.cpp model management and transcription
+  src/transcribe.rs           whisper.cpp model management (resumable, cancellable downloads) and transcription
+  src/dictation.rs            live microphone dictation (cpal capture, phrase chunking, whisper)
   src/ai_cli.rs               local CLI assistant backends
   src/store.rs                JSON app-data store and raw file IO commands
   tauri.conf.json             window, bundle, updater endpoint and public key

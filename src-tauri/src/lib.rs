@@ -1,4 +1,5 @@
 mod ai_cli;
+mod dictation;
 mod pdfops;
 mod store;
 mod tools;
@@ -34,8 +35,11 @@ pub fn run() {
             tools::pdf_to_pdfa,
             transcribe::whisper_models,
             transcribe::whisper_download,
+            transcribe::whisper_cancel_download,
             transcribe::whisper_delete,
             transcribe::transcribe,
+            dictation::dictation_start,
+            dictation::dictation_stop,
             ai_cli::detect_cli_backends,
             ai_cli::list_cli_models,
             ai_cli::run_cli,

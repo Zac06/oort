@@ -125,7 +125,8 @@ function PageViewImpl({ tabId, pageIndex, size, scale, tool, hits, isCurrent, pr
     textDiv.replaceChildren();
     textDiv.style.setProperty("--scale-factor", String(scale));
     const timer = setTimeout(() => {
-      const viewport = page.getViewport({ scale });
+      // The frame is rotated with CSS (size.rot), so render the unrotated page; pdf.js would otherwise apply /Rotate a second time.
+      const viewport = page.getViewport({ scale, rotation: 0 });
       const w = Math.round(cssW * dpr);
       const h = Math.round(cssH * dpr);
       // Draw off-screen and swap, so a heavy page never shows blank while it renders.
@@ -136,7 +137,7 @@ function PageViewImpl({ tabId, pageIndex, size, scale, tool, hits, isCurrent, pr
       if (!ctx) return;
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, w, h);
-      task = page.render({ canvasContext: ctx, viewport: page.getViewport({ scale: scale * dpr }) });
+      task = page.render({ canvasContext: ctx, viewport: page.getViewport({ scale: scale * dpr, rotation: 0 }) });
       task.promise
         .then(async () => {
           if (cancelled || !buffer) return;

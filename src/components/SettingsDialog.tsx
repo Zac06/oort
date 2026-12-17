@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { listCliModels } from "../lib/ai";
 import { errorMessage, isTauri, openExternal, uid } from "../lib/tauri";
-import { detectCliBackends, detectTools, type CliBackend, type ToolStatus } from "../lib/tools";
+import { SPEECH_LANGS, detectCliBackends, detectTools, type CliBackend, type ToolStatus } from "../lib/tools";
 import { checkUpdate, hasPendingUpdate, installPendingUpdate } from "../lib/updater";
 import { ACCENT_PRESETS, type CliBackendId, type ThemeMode, type UpdateMode, type ZoomMode } from "../lib/types";
+import { useSpeech } from "../state/speech";
 import { useApp } from "../state/store";
+import { ErrorLine } from "./Dialog";
 import { Icon } from "./Icon";
 
 const SECTIONS: { id: string; label: string; icon: string }[] = [
@@ -12,6 +14,7 @@ const SECTIONS: { id: string; label: string; icon: string }[] = [
   { id: "viewing", label: "Viewing", icon: "page" },
   { id: "updates", label: "Updates", icon: "download" },
   { id: "ai", label: "Assistant", icon: "sparkles" },
+  { id: "speech", label: "Speech", icon: "mic" },
   { id: "tools", label: "Tools and CLIs", icon: "sliders" },
   { id: "signatures", label: "Signatures", icon: "signature" },
   { id: "about", label: "About", icon: "eye" },
@@ -609,6 +612,100 @@ function SignaturesSection() {
   );
 }
 
+function SpeechSection() {
+  const speech = useApp((s) => s.settings.speech);
+  const updateSettings = useApp((s) => s.updateSettings);
+  const { models, progress, error, refresh, download, cancel, remove } = useSpeech();
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  if (!isTauri) {
+    return (
+      <>
+        <h2>Speech</h2>
+        <p className="hint">Speech tools run in the desktop app.</p>
+      </>
+    );
+  }
+  const mb = (bytes: number) => Math.round(bytes / 1_000_000);
+  return (
+    <>
+      <h2>Speech</h2>
+      <p className="hint">
+        Used by the Transcribe audio tool and by the microphone button next to the text box tool, which dictates or transcribes an audio file straight into a text box. Whisper runs on this computer; models are one-time downloads from Hugging Face.
+      </p>
+      <div className="setting" style={{ gap: 8 }}>
+        <span className="setting-title">Model</span>
+        <div className="status-list">
+          {models.length === 0 && <div className="status-row">Could not read the model folder.</div>}
+          {models.map((m) => {
+            const p = progress[m.id];
+            const pct = p && p.total > 0 ? Math.min(100, Math.round((p.downloaded / p.total) * 100)) : 0;
+            return (
+              <label className="status-row" key={m.id} style={{ cursor: m.downloaded ? "pointer" : "default" }}>
+                <input type="radio" name="speech-model" checked={speech.model === m.id && m.downloaded} disabled={!m.downloaded} onChange={() => updateSettings({ speech: { ...speech, model: m.id } })} />
+                <span className="status-name">{m.name}</span>
+                <span className="status-detail">{m.size_mb} MB</span>
+                {m.downloaded ? (
+                  <>
+                    <span className="chip ok">
+                      <Icon name="check" size={12} /> Ready
+                    </span>
+                    <button className="icon-btn" aria-label={`Delete ${m.name} model`} title="Delete downloaded model" onClick={(e) => (e.preventDefault(), void remove(m.id))}>
+                      <Icon name="trash" size={15} />
+                    </button>
+                  </>
+                ) : p ? (
+                  <>
+                    <span className="progress" style={{ width: 90 }} aria-label={`Downloading ${m.name}`}>
+                      <div style={{ width: `${pct}%` }} />
+                    </span>
+                    <span className="status-detail">{pct}%</span>
+                    <button className="btn small" onClick={(e) => (e.preventDefault(), cancel(m.id))}>
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {m.partial > 0 && <span className="status-detail">{mb(m.partial)} MB saved</span>}
+                    <button className="btn small" onClick={(e) => (e.preventDefault(), void download(m.id))}>
+                      {m.partial > 0 ? "Resume" : "Download"}
+                    </button>
+                    {m.partial > 0 && (
+                      <button className="icon-btn" aria-label={`Discard the partial ${m.name} download`} title="Discard the partial download" onClick={(e) => (e.preventDefault(), void remove(m.id))}>
+                        <Icon name="trash" size={15} />
+                      </button>
+                    )}
+                  </>
+                )}
+              </label>
+            );
+          })}
+        </div>
+        <ErrorLine message={error} />
+      </div>
+      <div className="setting">
+        <span className="setting-title">Spoken language</span>
+        <div className="form-row" style={{ alignItems: "center" }}>
+          <select aria-label="Spoken language" value={speech.language} onChange={(e) => updateSettings({ speech: { ...speech, language: e.target.value } })} style={{ width: 190 }}>
+            {SPEECH_LANGS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <label className="check">
+            <input type="checkbox" checked={speech.translate} onChange={(e) => updateSettings({ speech: { ...speech, translate: e.target.checked } })} /> Translate to English
+          </label>
+        </div>
+        <span className="setting-desc">Picking the language is faster and more accurate than detecting it, especially for dictation of short phrases.</span>
+      </div>
+    </>
+  );
+}
+
 function AboutSection() {
   return (
     <>
@@ -630,6 +727,8 @@ function AboutSection() {
           {(
             [
               ["Ctrl + O", "Open a PDF"],
+              ["Ctrl + (Shift +) Tab", "Next / previous tab"],
+              ["Ctrl + Shift + T", "Reopen the last closed tab"],
               ["Ctrl + W", "Close the tab"],
               ["Ctrl + S / Ctrl + Shift + S", "Save / Save as"],
               ["Ctrl + F", "Search in the document"],
@@ -714,6 +813,7 @@ export function SettingsDialog() {
             {active === "viewing" && <ViewingSection />}
             {active === "updates" && <UpdatesSection />}
             {active === "ai" && <AiSection backends={backends} />}
+            {active === "speech" && <SpeechSection />}
             {active === "tools" && <ToolsSection tools={tools} backends={backends} refresh={refresh} />}
             {active === "signatures" && <SignaturesSection />}
             {active === "about" && <AboutSection />}

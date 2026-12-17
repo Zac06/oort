@@ -13,6 +13,17 @@ export function Toasts() {
             <Icon name={t.kind === "error" ? "alert" : t.kind === "success" ? "check" : "sparkles"} size={16} />
           </span>
           <span className="toast-text">{t.message}</span>
+          {t.action && (
+            <button
+              className="btn small toast-action"
+              onClick={() => {
+                t.action?.run();
+                dismiss(t.id);
+              }}
+            >
+              {t.action.label}
+            </button>
+          )}
           <button className="icon-btn" aria-label="Dismiss notification" onClick={() => dismiss(t.id)} style={{ width: 22, height: 22 }}>
             <Icon name="x" size={13} />
           </button>

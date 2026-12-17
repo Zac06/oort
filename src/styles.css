@@ -63,6 +63,7 @@ body,
 }
 
 body {
+  touch-action: pan-x pan-y; /* the browser must not pinch-zoom the whole UI; the viewer zooms the document itself */
   font-family: var(--font-ui);
   font-size: 13px;
   line-height: 1.45;
@@ -333,6 +334,15 @@ p {
   min-width: 44px;
   text-align: center;
   user-select: none;
+}
+.zoom-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.zoom-label svg {
+  margin-left: 4px;
+  opacity: 0.6;
 }
 .zoom-mode {
   margin-left: 7px;
@@ -2027,6 +2037,10 @@ label.check {
 .toast.info .toast-icon {
   color: var(--accent);
 }
+.toast .toast-action {
+  flex: none;
+  align-self: center;
+}
 .toast .toast-text {
   flex: 1;
   overflow-wrap: anywhere;
@@ -2194,6 +2208,21 @@ label.check {
 .menu button:hover {
   background: var(--surface-2);
 }
+.menu button:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.menu-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--line);
+}
+.menu-check {
+  display: inline-flex;
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+}
 .menu img {
   height: 22px;
   max-width: 70px;
@@ -2254,4 +2283,57 @@ label.check {
 .presenting .properties-bar,
 .presenting .search-bar {
   display: none;
+}
+
+/* ---------- Dictation ---------- */
+.dictation-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 44px;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px 9px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--dialog-shadow);
+  font-size: 13px;
+}
+.rec-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex: none;
+}
+.rec-dot.live {
+  background: var(--danger);
+  animation: rec-pulse 1.4s ease-in-out infinite;
+}
+@keyframes rec-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.level-meter {
+  width: 72px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.level-meter i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 90ms linear;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rec-dot.live {
+    animation: none;
+  }
 }

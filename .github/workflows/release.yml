@@ -55,7 +55,8 @@ jobs:
             libayatana-appindicator3-dev \
             cmake \
             clang \
-            libclang-dev
+            libclang-dev \
+            libasound2-dev
 
       - name: Install frontend dependencies
         run: npm ci

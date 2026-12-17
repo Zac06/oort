@@ -61,6 +61,8 @@ interface SavedView {
 }
 
 const RECENT_MAX = 8;
+// Paths of tabs closed this session, newest last, for Ctrl+Shift+T.
+const closedPaths: string[] = [];
 const docs = new Map<string, PDFDocumentProxy>();
 const textJobs = new Map<string, Promise<PageText>>();
 let docViews: Record<string, SavedView> = {};
@@ -85,6 +87,8 @@ export interface Toast {
   id: string;
   message: string;
   kind: "info" | "error" | "success";
+  /** Optional button, e.g. "Open" after a conversion. */
+  action?: { label: string; run: () => void };
 }
 
 export interface PasswordPrompt {
@@ -111,6 +115,7 @@ interface AppState {
     search: { query: string; open: boolean; hits: { page: number; x: number; y: number; w: number; h: number }[]; active: number; searching: boolean };
     nav: { tabId: string; page: number; nonce: number; rect?: { y: number; h: number } } | null;
     viewerSize: { w: number; h: number };
+    dictation: "off" | "loading" | "listening" | "stopping";
   };
   passwordPrompt: PasswordPrompt | null;
   toasts: Toast[];
@@ -125,7 +130,7 @@ interface AppState {
   toggleRightPanel: (panel: Exclude<RightPanel, "none">) => void;
   goToPage: (tabId: string, page: number, rect?: { y: number; h: number }) => void;
   setSearch: (patch: Partial<AppState["ui"]["search"]>) => void;
-  toast: (message: string, kind?: Toast["kind"]) => void;
+  toast: (message: string, kind?: Toast["kind"], action?: Toast["action"]) => void;
   dismissToast: (id: string) => void;
 
   openDocument: (opts: { name: string; path: string | null; bytes: Uint8Array; password?: string }) => Promise<{ tabId: string } | { needsPassword: true }>;
@@ -158,6 +163,7 @@ function mergeSettings(saved: Partial<Settings> | null): Settings {
     ...saved,
     highlightRecent: saved?.highlightRecent ?? base.highlightRecent,
     recentFiles: saved?.recentFiles ?? base.recentFiles,
+    speech: { ...base.speech, ...(saved?.speech ?? {}) },
     inkColor: saved?.inkColor ?? base.inkColor,
     inkWidth: saved?.inkWidth ?? base.inkWidth,
     signatures: saved?.signatures ?? base.signatures,
@@ -202,6 +208,7 @@ export const useApp = create<AppState>((set, get) => ({
     search: { query: "", open: false, hits: [], active: 0, searching: false },
     nav: null,
     viewerSize: { w: 0, h: 0 },
+    dictation: "off",
   },
   passwordPrompt: null,
   toasts: [],
@@ -238,10 +245,10 @@ export const useApp = create<AppState>((set, get) => ({
     }));
   },
   setSearch: (patch) => set((s) => ({ ui: { ...s.ui, search: { ...s.ui.search, ...patch } } })),
-  toast: (message, kind = "info") => {
+  toast: (message, kind = "info", action) => {
     const id = uid();
-    set((s) => ({ toasts: [...s.toasts.slice(-3), { id, message, kind }] }));
-    setTimeout(() => get().dismissToast(id), kind === "error" ? 7000 : 4000);
+    set((s) => ({ toasts: [...s.toasts.slice(-3), { id, message, kind, action }] }));
+    setTimeout(() => get().dismissToast(id), kind === "error" || action ? 8000 : 4000);
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
@@ -326,6 +333,7 @@ export const useApp = create<AppState>((set, get) => ({
     const tab = get().tabs.find((t) => t.id === id);
     if (!tab) return;
     const confirmClose = () => {
+      if (tab.path) closedPaths.push(tab.path);
       docs.get(id)?.destroy().catch(() => undefined);
       docs.delete(id);
       set((s) => {
@@ -574,4 +582,26 @@ export async function openWithDialog(multiple = false): Promise<void> {
 
 export function defaultSaveName(tab: Pick<TabState, "name" | "path">): string {
   return tab.path ? stemName(tab.path) + ".pdf" : tab.name;
+}
+
+/** Ctrl+Shift+T: reopens the most recently closed document that is not already open. */
+export async function reopenClosedTab(): Promise<void> {
+  const store = useApp.getState();
+  let path: string | undefined;
+  while ((path = closedPaths.pop()) !== undefined) {
+    const open = path;
+    const existing = store.tabs.find((t) => t.path === open);
+    if (existing) continue;
+    await store.openFromPath(open);
+    return;
+  }
+  store.toast("No recently closed tab to reopen.", "info");
+}
+
+/** Ctrl+Tab / Ctrl+Shift+Tab: next or previous tab, wrapping around. */
+export function stepTab(delta: 1 | -1): void {
+  const { tabs, activeTabId, setActiveTab } = useApp.getState();
+  if (tabs.length < 2) return;
+  const index = tabs.findIndex((t) => t.id === activeTabId);
+  setActiveTab(tabs[(index + delta + tabs.length) % tabs.length].id);
 }

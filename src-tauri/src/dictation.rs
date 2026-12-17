@@ -1,0 +1,275 @@
+//! Live dictation: the default microphone is captured natively (no webview permission prompts), cut into
+//! phrases at pauses, and each phrase is transcribed with the model chosen in Settings.
+use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter};
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+
+const RATE: usize = 16_000;
+const FRAME: usize = RATE / 10; // 100 ms
+// shortcut: fixed loudness gate. Quiet microphones may need a lower value; make it a setting if that comes up.
+const SPEECH_RMS: f32 = 0.012;
+
+static SESSION: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
+
+#[derive(Serialize, Clone)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Event {
+    Level { level: f32 },
+    Text { text: String },
+    Error { message: String },
+    Done,
+}
+
+/// Linear resampler from the microphone rate to 16 kHz that keeps its position between calls.
+struct Resampler {
+    step: f64,
+    pos: f64,
+    src: Vec<f32>,
+}
+
+impl Resampler {
+    fn new(from_rate: u32) -> Self {
+        Resampler { step: from_rate as f64 / RATE as f64, pos: 0.0, src: Vec::new() }
+    }
+
+    fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
+        self.src.extend_from_slice(input);
+        while self.pos + 1.0 < self.src.len() as f64 {
+            let i = self.pos as usize;
+            let frac = (self.pos - i as f64) as f32;
+            out.push(self.src[i] + (self.src[i + 1] - self.src[i]) * frac);
+            self.pos += self.step;
+        }
+        let used = (self.pos as usize).min(self.src.len());
+        self.src.drain(..used);
+        self.pos -= used as f64;
+    }
+}
+
+fn rms(frame: &[f32]) -> f32 {
+    (frame.iter().map(|s| s * s).sum::<f32>() / frame.len().max(1) as f32).sqrt()
+}
+
+/// Cuts a 16 kHz stream into phrases: after a pause that follows some speech, or at 20 seconds.
+#[derive(Default)]
+struct Chunker {
+    speech: usize,
+    silence: usize,
+    buf: Vec<f32>,
+}
+
+impl Chunker {
+    fn push(&mut self, frame: &[f32]) -> Option<Vec<f32>> {
+        self.buf.extend_from_slice(frame);
+        if rms(frame) > SPEECH_RMS {
+            self.speech += 1;
+            self.silence = 0;
+        } else {
+            self.silence += 1;
+        }
+        if self.speech == 0 {
+            // Nothing said yet: keep only a short lead-in so the first word is not clipped.
+            let keep = 3 * FRAME;
+            if self.buf.len() > keep {
+                self.buf.drain(..self.buf.len() - keep);
+            }
+            return None;
+        }
+        if (self.silence >= 7 && self.speech >= 3) || self.buf.len() >= 20 * RATE {
+            return Some(self.take());
+        }
+        None
+    }
+
+    fn flush(&mut self) -> Option<Vec<f32>> {
+        if self.speech >= 2 { Some(self.take()) } else { None }
+    }
+
+    fn take(&mut self) -> Vec<f32> {
+        self.speech = 0;
+        self.silence = 0;
+        std::mem::take(&mut self.buf)
+    }
+}
+
+fn transcribe_chunk(ctx: &WhisperContext, audio: &[f32], language: Option<&str>, translate: bool) -> Result<String, String> {
+    let mut audio = audio.to_vec();
+    if audio.len() < RATE + 1600 {
+        audio.resize(RATE + 1600, 0.0); // whisper needs at least a second of input
+    }
+    let mut state = ctx.create_state().map_err(|e| e.to_string())?;
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    params.set_n_threads(std::thread::available_parallelism().map(|n| n.get().min(8) as i32).unwrap_or(4));
+    params.set_language(language);
+    params.set_translate(translate);
+    params.set_single_segment(true);
+    params.set_no_context(true);
+    params.set_print_special(false);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_timestamps(false);
+    state.full(params, &audio).map_err(|e| format!("Transcription failed: {e}"))?;
+    let mut text = String::new();
+    for index in 0..state.full_n_segments() {
+        if let Some(segment) = state.get_segment(index) {
+            text.push_str(segment.to_str().unwrap_or_default());
+        }
+    }
+    let text = text.trim().to_string();
+    // Whisper reports silence and noise as "[BLANK_AUDIO]", "(music)" and similar.
+    let noise = (text.starts_with('[') && text.ends_with(']')) || (text.starts_with('(') && text.ends_with(')'));
+    Ok(if noise { String::new() } else { text })
+}
+
+fn capture(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(cpal::Stream, u32), String> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    let device = cpal::default_host().default_input_device().ok_or("No microphone was found")?;
+    let config = device.default_input_config().map_err(|e| format!("Could not open the microphone: {e}"))?;
+    let rate = config.sample_rate().0;
+    let channels = config.channels().max(1) as usize;
+    let format = config.sample_format();
+    let stream_config: cpal::StreamConfig = config.into();
+    let on_error = |e| eprintln!("microphone error: {e}");
+    // Mixes each frame down to mono and appends it to the shared buffer.
+    macro_rules! input {
+        ($t:ty, $to_f32:expr) => {{
+            let shared = shared.clone();
+            device.build_input_stream(
+                &stream_config,
+                move |data: &[$t], _| {
+                    let mut buf = shared.lock().unwrap();
+                    for frame in data.chunks(channels) {
+                        buf.push(frame.iter().map(|&s| $to_f32(s)).sum::<f32>() / channels as f32);
+                    }
+                },
+                on_error,
+                None,
+            )
+        }};
+    }
+    let stream = match format {
+        cpal::SampleFormat::F32 => input!(f32, |s: f32| s),
+        cpal::SampleFormat::I16 => input!(i16, |s: i16| s as f32 / 32768.0),
+        cpal::SampleFormat::U16 => input!(u16, |s: u16| (s as f32 - 32768.0) / 32768.0),
+        other => return Err(format!("Unsupported microphone format: {other:?}")),
+    }
+    .map_err(|e| format!("Could not open the microphone: {e}"))?;
+    stream.play().map_err(|e| format!("Could not start the microphone: {e}"))?;
+    Ok((stream, rate))
+}
+
+fn session(app: &AppHandle, model_path: std::path::PathBuf, language: Option<String>, translate: bool, stop: &AtomicBool, ready: &Sender<Result<(), String>>) -> Result<(), String> {
+    let ctx = WhisperContext::new_with_params(&model_path, WhisperContextParameters::default()).map_err(|e| format!("Could not load the model: {e}"))?;
+    let shared = Arc::new(Mutex::new(Vec::<f32>::new()));
+    let (stream, rate) = capture(&shared)?;
+    let _ = ready.send(Ok(()));
+    let language = language.filter(|l| !l.trim().is_empty() && l != "auto");
+    let mut resampler = Resampler::new(rate);
+    let mut chunker = Chunker::default();
+    let mut samples: Vec<f32> = Vec::new();
+    let say = |audio: Vec<f32>| match transcribe_chunk(&ctx, &audio, language.as_deref(), translate) {
+        Ok(text) if !text.is_empty() => {
+            let _ = app.emit("dictation", Event::Text { text });
+        }
+        Ok(_) => {}
+        Err(message) => {
+            let _ = app.emit("dictation", Event::Error { message });
+        }
+    };
+    let mut drain = |samples: &mut Vec<f32>, last: bool| {
+        while samples.len() >= FRAME {
+            let frame: Vec<f32> = samples.drain(..FRAME).collect();
+            let _ = app.emit("dictation", Event::Level { level: rms(&frame) });
+            if let Some(phrase) = chunker.push(&frame) {
+                say(phrase);
+            }
+        }
+        if last {
+            if let Some(phrase) = chunker.flush() {
+                say(phrase);
+            }
+        }
+    };
+    while !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(100));
+        let raw = std::mem::take(&mut *shared.lock().unwrap());
+        resampler.process(&raw, &mut samples);
+        drain(&mut samples, false);
+    }
+    drop(stream);
+    let raw = std::mem::take(&mut *shared.lock().unwrap());
+    resampler.process(&raw, &mut samples);
+    drain(&mut samples, true);
+    Ok(())
+}
+
+/// Starts listening. Returns once the model is loaded and the microphone is open, or with the reason it could not.
+#[tauri::command]
+pub async fn dictation_start(app: AppHandle, model_id: String, language: Option<String>, translate: bool) -> Result<(), String> {
+    let model_path = crate::transcribe::model_file(&app, &model_id)?;
+    let stop = {
+        let mut current = SESSION.lock().unwrap();
+        if current.is_some() {
+            return Err("Dictation is already running".into());
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        *current = Some(flag.clone());
+        flag
+    };
+    let (tx, rx) = channel::<Result<(), String>>();
+    std::thread::spawn(move || {
+        if let Err(message) = session(&app, model_path, language, translate, &stop, &tx) {
+            let _ = tx.send(Err(message));
+        }
+        *SESSION.lock().unwrap() = None;
+        let _ = app.emit("dictation", Event::Done);
+    });
+    crate::tools::blocking(move || rx.recv().map_err(|_| "Dictation stopped unexpectedly".to_string())?).await
+}
+
+#[tauri::command]
+pub fn dictation_stop() {
+    if let Some(flag) = SESSION.lock().unwrap().as_ref() {
+        flag.store(true, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resampler_converts_48k_to_16k() {
+        let mut r = Resampler::new(48_000);
+        let mut out = Vec::new();
+        r.process(&vec![0.5; 4800], &mut out);
+        r.process(&vec![0.5; 4800], &mut out);
+        assert!((out.len() as i64 - 3200).abs() <= 2, "got {}", out.len());
+        assert!(out.iter().all(|s| (s - 0.5).abs() < 1e-6));
+    }
+
+    #[test]
+    fn chunker_cuts_after_a_pause_and_ignores_leading_silence() {
+        let mut c = Chunker::default();
+        let quiet = vec![0.0; FRAME];
+        let loud = vec![0.3; FRAME];
+        for _ in 0..20 {
+            assert!(c.push(&quiet).is_none());
+        }
+        assert!(c.buf.len() <= 3 * FRAME);
+        for _ in 0..5 {
+            assert!(c.push(&loud).is_none());
+        }
+        let mut cut = None;
+        for _ in 0..7 {
+            cut = c.push(&quiet);
+        }
+        let phrase = cut.expect("a pause after speech ends the phrase");
+        assert!(phrase.len() >= 5 * FRAME);
+        assert!(c.flush().is_none());
+    }
+}

@@ -7,6 +7,7 @@ import {
   rgb,
   type RGB,
 } from "pdf-lib";
+import { uid } from "./tauri";
 import type { Annotation, FontKey, LatexAnn, PageSize, TextAnn } from "./types";
 
 export const LINE_HEIGHT = 1.25;
@@ -129,6 +130,29 @@ export function textHeightPt(ann: Pick<TextAnn, "text" | "font" | "size" | "bold
 }
 
 /** Recomputes the normalized height from the current text and width. */
+/** A new empty text box near the top of a page, in the default style. */
+export function newTextAnn(size: PageSize, pageIndex: number, text = "", wide = false): TextAnn {
+  const base: TextAnn = {
+    id: uid(),
+    type: "text",
+    page: pageIndex,
+    x: wide ? 0.12 : 0.14,
+    y: 0.16,
+    w: wide ? 0.76 : 0.42,
+    h: 0.05,
+    text,
+    font: "helvetica",
+    size: wide ? 12 : 14,
+    bold: false,
+    italic: false,
+    underline: false,
+    strike: false,
+    color: "#141922",
+  };
+  const h = (base.size * LINE_HEIGHT) / size.h;
+  return fitTextBox({ ...base, h: Math.max(h, base.h * 0.2) }, size.w, size.h);
+}
+
 export function fitTextBox<T extends TextAnn>(ann: T, pageW: number, pageH: number): T {
   return { ...ann, h: textHeightPt(ann, pageW) / pageH };
 }
