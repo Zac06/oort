@@ -191,35 +191,35 @@ fn device_rank(name: &str) -> u8 {
     }
 }
 
-/// Tries the default input device, then every other input device that opens. On Linux cpal reports an ALSA
-/// device called "default" even when none is configured, so the default alone is not enough.
-fn open_cpal(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
+/// Tries the host's default input device only. Quiet: nothing else is probed.
+fn open_default(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
+    use cpal::traits::HostTrait;
+    let device = cpal::default_host().default_input_device().ok_or("no default input device")?;
+    open_device(&device, shared).map_err(|e| format!("default: {e}"))
+}
+
+/// Last resort: every other input device that opens, sound-server devices first. Listing them makes ALSA open
+/// each PCM on the system (JACK, OSS, dsnoop...), which prints a lot of harmless errors, so it comes last.
+fn open_any(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
     use cpal::traits::{DeviceTrait, HostTrait};
-    let host = cpal::default_host();
-    let mut candidates: Vec<cpal::Device> = host.default_input_device().into_iter().collect();
-    if let Ok(devices) = host.input_devices() {
-        let mut rest: Vec<(u8, String, cpal::Device)> = devices
-            .map(|d| {
-                let name = d.name().unwrap_or_default();
-                (device_rank(&name), name, d)
-            })
-            .collect();
-        rest.sort_by_key(|(rank, _, _)| *rank);
-        let known: Vec<String> = candidates.iter().filter_map(|d| d.name().ok()).collect();
-        candidates.extend(rest.into_iter().filter(|(_, name, _)| !known.contains(name)).map(|(_, _, d)| d));
-    }
-    if candidates.is_empty() {
-        return Err("no input device was found".into());
-    }
+    let devices = cpal::default_host().input_devices().map_err(|e| e.to_string())?;
+    let mut candidates: Vec<(u8, String, cpal::Device)> = devices
+        .map(|d| {
+            let name = d.name().unwrap_or_default();
+            (device_rank(&name), name, d)
+        })
+        .filter(|(_, name, _)| name != "default")
+        .collect();
+    candidates.sort_by_key(|(rank, _, _)| *rank);
     let mut failures = Vec::new();
-    for device in &candidates {
+    for (_, name, device) in &candidates {
         match open_device(device, shared) {
             Ok(found) => return Ok(found),
-            Err(e) => failures.push(format!("{}: {e}", device.name().unwrap_or_else(|_| "unnamed device".into()))),
+            Err(e) => failures.push(format!("{name}: {e}")),
         }
     }
-    failures.truncate(4);
-    Err(failures.join("; "))
+    failures.truncate(3);
+    Err(if failures.is_empty() { "no other input device was found".into() } else { failures.join("; ") })
 }
 
 /// Reads little-endian f32 samples from a capture program's stdout into `shared`.
@@ -262,12 +262,16 @@ fn open_parec(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
 
 fn capture(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
     let mut problems = Vec::new();
-    match open_cpal(shared) {
+    match open_default(shared) {
         Ok(found) => return Ok(found),
         Err(e) => problems.push(e),
     }
     #[cfg(target_os = "linux")]
     match open_parec(shared) {
+        Ok(found) => return Ok(found),
+        Err(e) => problems.push(e),
+    }
+    match open_any(shared) {
         Ok(found) => return Ok(found),
         Err(e) => problems.push(e),
     }
