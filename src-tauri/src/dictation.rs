@@ -50,6 +50,28 @@ impl Resampler {
     }
 }
 
+const STALL: Duration = Duration::from_secs(2);
+
+/// Notices a microphone that stopped delivering audio (suspended, unplugged, or a stalled stream).
+struct Stall {
+    since: std::time::Instant,
+}
+
+impl Stall {
+    /// True once `STALL` has passed without any samples; then it starts counting again.
+    fn check(&mut self, got_samples: bool, now: std::time::Instant) -> bool {
+        if got_samples {
+            self.since = now;
+            false
+        } else if now.duration_since(self.since) >= STALL {
+            self.since = now;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 fn rms(frame: &[f32]) -> f32 {
     (frame.iter().map(|s| s * s).sum::<f32>() / frame.len().max(1) as f32).sqrt()
 }
@@ -174,6 +196,7 @@ fn open_device(device: &cpal::Device, shared: &Arc<Mutex<Vec<f32>>>) -> Result<(
     }
     .map_err(|e| e.to_string())?;
     stream.play().map_err(|e| e.to_string())?;
+    eprintln!("oort dictation: microphone \"{}\" at {rate} Hz, {channels} channel(s)", device.name().unwrap_or_default());
     Ok((Capture::Stream(stream), rate))
 }
 
@@ -257,10 +280,11 @@ fn spawn_reader(mut command: std::process::Command, shared: &Arc<Mutex<Vec<f32>>
 fn open_parec(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
     let mut command = std::process::Command::new("parec");
     command.args(["--format=float32le", "--rate=16000", "--channels=1", "--latency-msec=100"]);
+    eprintln!("oort dictation: using parec");
     spawn_reader(command, shared).map(|capture| (capture, RATE as u32)).map_err(|e| format!("parec: {e}"))
 }
 
-fn capture(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
+fn open_microphone(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
     let mut problems = Vec::new();
     match open_default(shared) {
         Ok(found) => return Ok(found),
@@ -282,7 +306,8 @@ fn capture(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
 fn session(app: &AppHandle, model_path: std::path::PathBuf, language: Option<String>, translate: bool, stop: &AtomicBool, ready: &Sender<Result<(), String>>) -> Result<(), String> {
     let ctx = WhisperContext::new_with_params(&model_path, WhisperContextParameters::default()).map_err(|e| format!("Could not load the model: {e}"))?;
     let shared = Arc::new(Mutex::new(Vec::<f32>::new()));
-    let (capture, rate) = capture(&shared)?;
+    let (first, rate) = open_microphone(&shared)?;
+    let mut microphone = Some(first);
     let _ = ready.send(Ok(()));
     let language = language.filter(|l| !l.trim().is_empty() && l != "auto");
     let mut resampler = Resampler::new(rate);
@@ -311,13 +336,31 @@ fn session(app: &AppHandle, model_path: std::path::PathBuf, language: Option<Str
             }
         }
     };
+    let mut stall = Stall { since: std::time::Instant::now() };
+    let mut reported = false;
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(100));
         let raw = std::mem::take(&mut *shared.lock().unwrap());
+        if stall.check(!raw.is_empty(), std::time::Instant::now()) {
+            eprintln!("oort dictation: no audio for {} s, reopening the microphone", STALL.as_secs());
+            microphone = None; // close it first so the same device can be opened again
+            match open_microphone(&shared) {
+                Ok((reopened, new_rate)) => {
+                    microphone = Some(reopened);
+                    resampler = Resampler::new(new_rate);
+                    reported = false;
+                }
+                Err(message) if !reported => {
+                    reported = true;
+                    let _ = app.emit("dictation", Event::Error { message: format!("The microphone stopped sending audio and could not be reopened. {message}") });
+                }
+                Err(_) => {}
+            }
+        }
         resampler.process(&raw, &mut samples);
         drain(&mut samples, false);
     }
-    drop(capture);
+    drop(microphone);
     let raw = std::mem::take(&mut *shared.lock().unwrap());
     resampler.process(&raw, &mut samples);
     drain(&mut samples, true);
@@ -392,6 +435,45 @@ mod tests {
     fn sound_server_devices_are_tried_before_raw_hardware() {
         assert!(device_rank("pipewire") < device_rank("hw:CARD=PCH,DEV=0"));
         assert!(device_rank("pulse") < device_rank("sysdefault:CARD=PCH"));
+    }
+
+    #[test]
+    fn speech_after_a_long_silence_is_still_measured_and_cut() {
+        let (mut resampler, mut chunker, mut samples) = (Resampler::new(48_000), Chunker::default(), Vec::new());
+        let (mut levels, mut phrases) = (Vec::new(), 0);
+        let mut feed = |raw: Vec<f32>| {
+            resampler.process(&raw, &mut samples);
+            while samples.len() >= FRAME {
+                let frame: Vec<f32> = samples.drain(..FRAME).collect();
+                levels.push(rms(&frame));
+                if chunker.push(&frame).is_some() {
+                    phrases += 1;
+                }
+            }
+        };
+        for _ in 0..50 {
+            feed(vec![0.0005; 4800]); // 5 s of near silence, in 100 ms ticks
+        }
+        for n in 0..10 {
+            feed((0..4800).map(|i| 0.3 * (((n * 4800 + i) as f32) * 0.05).sin()).collect()); // 1 s of speech
+        }
+        for _ in 0..10 {
+            feed(vec![0.0005; 4800]); // the pause that ends the phrase
+        }
+        assert!(levels[..49].iter().all(|l| *l < 0.01), "silence stays quiet");
+        assert!(levels[51..59].iter().all(|l| *l > 0.1), "speech after a long silence is measured");
+        assert_eq!(phrases, 1);
+    }
+
+    #[test]
+    fn a_microphone_that_goes_quiet_for_two_seconds_is_flagged_once_per_interval() {
+        let start = std::time::Instant::now();
+        let mut stall = Stall { since: start };
+        assert!(!stall.check(true, start + Duration::from_secs(1)));
+        assert!(!stall.check(false, start + Duration::from_millis(2500))); // 1.5 s since the last samples
+        assert!(stall.check(false, start + Duration::from_millis(3100))); // 2.1 s
+        assert!(!stall.check(false, start + Duration::from_millis(3200))); // counting again
+        assert!(!stall.check(true, start + Duration::from_secs(4)));
     }
 
     #[test]
