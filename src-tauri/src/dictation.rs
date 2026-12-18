@@ -51,6 +51,8 @@ impl Resampler {
 }
 
 const STALL: Duration = Duration::from_secs(2);
+/// Extra time before the first samples are expected (some sound servers take a moment to start a capture).
+const STARTUP_GRACE: Duration = Duration::from_secs(4);
 
 /// Notices a microphone that stopped delivering audio (suspended, unplugged, or a stalled stream).
 struct Stall {
@@ -163,7 +165,7 @@ impl Drop for Capture {
 }
 
 /// Opens one input device and starts streaming its mono samples into `shared`.
-fn open_device(device: &cpal::Device, shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
+fn open_device(device: &cpal::Device, shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32, String), String> {
     use cpal::traits::{DeviceTrait, StreamTrait};
     let config = device.default_input_config().map_err(|e| e.to_string())?;
     let rate = config.sample_rate().0;
@@ -196,8 +198,8 @@ fn open_device(device: &cpal::Device, shared: &Arc<Mutex<Vec<f32>>>) -> Result<(
     }
     .map_err(|e| e.to_string())?;
     stream.play().map_err(|e| e.to_string())?;
-    eprintln!("oort dictation: microphone \"{}\" at {rate} Hz, {channels} channel(s)", device.name().unwrap_or_default());
-    Ok((Capture::Stream(stream), rate))
+    let label = format!("microphone \"{}\" at {rate} Hz, {channels} channel(s)", device.name().unwrap_or_default());
+    Ok((Capture::Stream(stream), rate, label))
 }
 
 /// Lower is tried first. Sound-server devices work when raw hardware is busy or ALSA has no "default" configured.
@@ -215,7 +217,7 @@ fn device_rank(name: &str) -> u8 {
 }
 
 /// Tries the host's default input device only. Quiet: nothing else is probed.
-fn open_default(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
+fn open_default(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32, String), String> {
     use cpal::traits::HostTrait;
     let device = cpal::default_host().default_input_device().ok_or("no default input device")?;
     open_device(&device, shared).map_err(|e| format!("default: {e}"))
@@ -223,7 +225,7 @@ fn open_default(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String>
 
 /// Last resort: every other input device that opens, sound-server devices first. Listing them makes ALSA open
 /// each PCM on the system (JACK, OSS, dsnoop...), which prints a lot of harmless errors, so it comes last.
-fn open_any(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
+fn open_any(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32, String), String> {
     use cpal::traits::{DeviceTrait, HostTrait};
     let devices = cpal::default_host().input_devices().map_err(|e| e.to_string())?;
     let mut candidates: Vec<(u8, String, cpal::Device)> = devices
@@ -276,28 +278,52 @@ fn spawn_reader(mut command: std::process::Command, shared: &Arc<Mutex<Vec<f32>>
 }
 
 /// PulseAudio and PipeWire (through pipewire-pulse) both serve `parec`, with 16 kHz mono resampling done by the server.
+/// Last resort: measured against a PulseAudio server, `parec` delivers nothing for its first two seconds.
 #[cfg(target_os = "linux")]
-fn open_parec(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
+fn open_parec(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32, String), String> {
     let mut command = std::process::Command::new("parec");
     command.args(["--format=float32le", "--rate=16000", "--channels=1", "--latency-msec=100"]);
-    eprintln!("oort dictation: using parec");
-    spawn_reader(command, shared).map(|capture| (capture, RATE as u32)).map_err(|e| format!("parec: {e}"))
+    spawn_reader(command, shared).map(|capture| (capture, RATE as u32, "parec".to_string())).map_err(|e| format!("parec: {e}"))
 }
 
+/// Runs `probe` with stderr silenced. ALSA and JACK print a line for every sound device they cannot open,
+/// which is expected while looking for one that works.
+#[cfg(unix)]
+fn quietly<T>(probe: impl FnOnce() -> T) -> T {
+    use std::os::fd::AsRawFd;
+    let Ok(null) = std::fs::OpenOptions::new().write(true).open("/dev/null") else {
+        return probe();
+    };
+    // SAFETY: plain fd duplication; stderr is restored before returning.
+    unsafe {
+        let saved = libc::dup(2);
+        libc::dup2(null.as_raw_fd(), 2);
+        let result = probe();
+        libc::dup2(saved, 2);
+        libc::close(saved);
+        result
+    }
+}
+
+#[cfg(not(unix))]
+fn quietly<T>(probe: impl FnOnce() -> T) -> T {
+    probe()
+}
+
+/// Default device, then any other input device that opens, then (Linux) `parec`.
 fn open_microphone(shared: &Arc<Mutex<Vec<f32>>>) -> Result<(Capture, u32), String> {
     let mut problems = Vec::new();
-    match open_default(shared) {
-        Ok(found) => return Ok(found),
-        Err(e) => problems.push(e),
-    }
+    let mut attempts: Vec<Box<dyn Fn() -> Result<(Capture, u32, String), String> + '_>> = vec![Box::new(|| quietly(|| open_default(shared))), Box::new(|| quietly(|| open_any(shared)))];
     #[cfg(target_os = "linux")]
-    match open_parec(shared) {
-        Ok(found) => return Ok(found),
-        Err(e) => problems.push(e),
-    }
-    match open_any(shared) {
-        Ok(found) => return Ok(found),
-        Err(e) => problems.push(e),
+    attempts.push(Box::new(|| open_parec(shared)));
+    for attempt in attempts {
+        match attempt() {
+            Ok((capture, rate, label)) => {
+                eprintln!("oort dictation: {label}");
+                return Ok((capture, rate));
+            }
+            Err(e) => problems.push(e),
+        }
     }
     let hint = if cfg!(target_os = "linux") { " Install pipewire-alsa (or pulseaudio-utils) so oort can reach your sound server, and check that a microphone is connected and not disabled." } else { "" };
     Err(format!("Could not open the microphone ({}).{hint}", problems.join(" | ")))
@@ -336,7 +362,7 @@ fn session(app: &AppHandle, model_path: std::path::PathBuf, language: Option<Str
             }
         }
     };
-    let mut stall = Stall { since: std::time::Instant::now() };
+    let mut stall = Stall { since: std::time::Instant::now() + STARTUP_GRACE };
     let mut reported = false;
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(100));
@@ -474,6 +500,23 @@ mod tests {
         assert!(stall.check(false, start + Duration::from_millis(3100))); // 2.1 s
         assert!(!stall.check(false, start + Duration::from_millis(3200))); // counting again
         assert!(!stall.check(true, start + Duration::from_secs(4)));
+    }
+
+    #[test]
+    #[ignore = "needs a running PulseAudio or PipeWire server"]
+    fn opens_a_microphone_through_the_sound_server() {
+        let shared = Arc::new(Mutex::new(Vec::new()));
+        let (capture, rate) = open_microphone(&shared).expect("a microphone opens");
+        std::thread::sleep(Duration::from_secs(4));
+        assert!(!shared.lock().unwrap().is_empty(), "samples arrive (rate {rate})");
+        drop(capture);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn quiet_probing_returns_the_result_and_restores_stderr() {
+        assert_eq!(quietly(|| 7), 7);
+        eprintln!("stderr works again");
     }
 
     #[test]
